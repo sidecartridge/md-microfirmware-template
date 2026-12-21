@@ -769,7 +769,7 @@ If we open the `src` folder we will found the following folders and files:
 The app in `main.s` is a very simple app. In fact, is deliberately simple on purpose. The app do as follows:
 
 1. Defines the cartridge header format for an executable app after GEMDOS
-2. Depending on the resolution, copies the frame buffer in the ROM cartridge memory and display it in LOW or HIGH resolution.
+2. Depending on the resolution, copies the frame buffer in the ROM cartridge memory and display it in LOW or HIGH resolution. A TT or a Falcon in one of its own colour modes is switched to ST low first, and a TT's internal speaker is switched off; both are put back as TOS had them when the app continues to GEM or hands over to the user firmware.
 3. Checks for the keystrokes and send the commands
 4. If some of the commands wants to continue to GEM or RESET, do it.
 5. On `CMD_START` (sentinel value `4`), branches to `rom_function`, which `jmp`s to the user firmware module at `USERFW = $FA0800`.

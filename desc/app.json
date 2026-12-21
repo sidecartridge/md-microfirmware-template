@@ -10,7 +10,9 @@
     "ST",
     "STE",
     "MegaST",
-    "MegaSTE"
+    "MegaSTE",
+    "TT",
+    "Falcon"
   ],
   "binary": "https://atarist.sidecartridge.com/<APP_UUID>-<APP_VERSION>.uf2",
   "md5": "<BINARY_MD5_HASH>",
