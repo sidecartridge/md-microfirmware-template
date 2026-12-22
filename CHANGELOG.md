@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### TT and Falcon
+
+- A TT or a Falcon that starts in one of its own colour modes (the one
+  saved in its NVRAM) is switched to ST low res while the setup screen is
+  shown, and back to its own mode when the cartridge hands over to GEM or
+  to the user firmware. Before, the screen was drawn for ST low in a mode
+  with another layout. TT high is left as it is: a mono monitor cannot
+  show ST low.
+- A TT's internal speaker is off while the setup screen is shown, and
+  back as TOS had it when the cartridge hands over.
+- `desc/app.json` lists the TT and the Falcon among the devices.
+
 ## v1.3.0 (2026-09-29) - release
 
 A reliability release. The command path between the ST and the RP now

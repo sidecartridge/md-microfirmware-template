@@ -29,6 +29,27 @@ ROWS_HIGH			equ 200		; 200 rows in the ST
 BYTES_ROW_HIGH		equ 80		; 80 bytes per row in the ST
 PRE_RESET_WAIT		equ $FFFFF
 
+; XBIOS Getrez results. The setup screen is drawn in ST low, ST medium and ST
+; high. A TT's and a Falcon's own colour modes are switched to ST low while it
+; is shown, and put back when the cartridge hands over.
+REZ_ST_LOW			equ 0
+REZ_ST_MEDIUM		equ 1
+REZ_ST_HIGH			equ 2
+REZ_FALCON			equ 3		; A Falcon mode that is not ST compatible (see below)
+REZ_TT_HIGH			equ 6		; Mono monitor: it cannot show ST low
+
+; The machine: the high word of the _MCH cookie, as detect_hw returns it
+MCH_TT				equ 2
+MCH_FALCON			equ 3
+
+; A TT's internal speaker is switched off while the setup screen is shown, and
+; put back as TOS had it when the cartridge hands over. Setting bit 6 of the
+; YM's I/O port A switches it off; TOS leaves the bit clear, with the speaker
+; on. Only on a TT: other machines use that bit for something else.
+YM_PORT_A			equ 14		; YM register: I/O port A
+YM_TT_SPEAKER_BIT	equ 6
+YM_TT_SPEAKER_OFF	equ (1<<YM_TT_SPEAKER_BIT)
+
 ; If 1, the display will not use the framebuffer and will write directly to the
 ; display memory. This is useful to reduce the memory usage in the rp2040
 ; When not using the framebuffer, the endianness swap must be done in the atari ST
@@ -80,6 +101,52 @@ get_screen_base		macro
 					move.w #2,-(sp)
 					trap #14
 					addq.l #2,sp
+					endm
+
+; XBIOS Setscreen, resolution only: both screen addresses stay as they are.
+; \1 is the resolution, \2 the Falcon mode, read only when \1 is 3.
+set_rez				macro
+					move.w \2,-(sp)			; Falcon mode
+					move.w \1,-(sp)			; Resolution
+					move.l #-1,-(sp)		; Physical screen unchanged
+					move.l #-1,-(sp)		; Logical screen unchanged
+					move.w #5,-(sp)
+					trap #14
+					lea 14(sp),sp
+					endm
+
+; XBIOS VsetMode(-1), Falcon only
+; Return the current video mode in D0
+get_falcon_mode		macro
+					move.w #-1,-(sp)
+					move.w #88,-(sp)
+					trap #14
+					addq.l #4,sp
+					endm
+
+; XBIOS Giaccess, read
+; Return YM register \1 in D0
+read_ym				macro
+					move.w \1,-(sp)			; Register number, bit 7 clear: read
+					clr.w -(sp)				; Data, unused for a read
+					move.w #28,-(sp)
+					trap #14
+					addq.l #6,sp
+					endm
+
+; XBIOS Offgibit and Ongibit: AND or OR YM port A with \1, interrupts masked
+port_a_and			macro
+					move.w \1,-(sp)
+					move.w #29,-(sp)
+					trap #14
+					addq.l #4,sp
+					endm
+
+port_a_or			macro
+					move.w \1,-(sp)
+					move.w #30,-(sp)
+					trap #14
+					addq.l #4,sp
 					endm
 
 ; Check the left or right shift key. If pressed, exit.
@@ -237,6 +304,8 @@ start_rom_code:
 	send_sync CMD_ST_HELLO, 0
 	bne.s .hello
 	bsr detect_hw
+	swap d0
+	move.w d0, d5				; The machine. d5, a4 and a5 survive the sends and the TOS calls
 	bsr get_tos_version
 
 ; Enable bconin to return shift key status
@@ -244,8 +313,42 @@ start_rom_code:
 
 ; Get the resolution of the screen
 	get_rez
-	cmp.w #2, d0				; Check if the resolution is 640x400 (high resolution)
+	move.w d0, d3				; Keep it: d3 survives the TOS calls
+
+; On a Falcon, Getrez only describes the ST compatible modes: in 640x480 in 16
+; colours it says ST high. Any other Falcon mode counts as REZ_FALCON, and the
+; exact mode is kept in a4 to put it back.
+	cmp.w #MCH_FALCON, d5
+	bne.s .rez_known
+	get_falcon_mode
+	move.w d0, a4				; Remember the Falcon mode
+	btst #7, d0					; An ST compatible mode: Getrez is right
+	bne.s .rez_known
+	moveq #REZ_FALCON, d3
+.rez_known:
+
+; On a TT, switch the internal speaker off. d5 keeps port A as TOS left it, to
+; put the speaker back (tt_falcon_hand_back); on any other machine its bit 6
+; is set, as if TOS had the speaker off: nothing to put back.
+	cmp.w #MCH_TT, d5
+	sne d5
+	bne.s .speaker_done
+	read_ym #YM_PORT_A
+	move.b d0, d5				; Port A as TOS left it
+	port_a_or #YM_TT_SPEAKER_OFF
+.speaker_done:
+
+	move.w #-1, a5				; Resolution to put back: none yet
+	cmp.w #REZ_ST_HIGH, d3		; Check if the resolution is 640x400 (high resolution)
 	beq .print_loop_high		; If it is, print the message in high resolution
+	cmp.w #REZ_ST_MEDIUM, d3	; ST low and ST medium are drawn as they are
+	bls.s .print_loop_low
+	cmp.w #REZ_TT_HIGH, d3		; TT high is left alone: its mono monitor cannot show ST low
+	beq.s .print_loop_low
+
+; Any other resolution (TT medium, TT low, a Falcon mode) is switched to ST low
+	move.w d3, a5				; Remember the resolution
+	set_rez #REZ_ST_LOW, #0
 
 .print_loop_low:
 	vsync_wait
@@ -330,6 +433,7 @@ start_rom_code:
 
 boot_gem:
 	; If we get here, continue loading GEM
+	bsr tt_falcon_hand_back
 	megaste_hand_back
     rts
 
@@ -345,8 +449,23 @@ rom_function:
 	; off the stack first and the user's cache setting is back. Code there
 	; that talks to the cartridge turns the cache off around each send
 	; (megaste_cache_off / megaste_cache_back in inc/sidecart_macros.s).
+	; The TT's speaker and the resolution go back as TOS had them too.
+	bsr tt_falcon_hand_back
 	megaste_hand_back
     jmp USERFW
+
+; The TT's speaker back on if TOS had it on (d5), and the resolution TOS
+; started in if the screen was switched to ST low (a5, and a4 on a Falcon).
+tt_falcon_hand_back:
+	btst #YM_TT_SPEAKER_BIT, d5
+	bne.s .speaker_as_it_was
+	port_a_and #~YM_TT_SPEAKER_OFF&$FF
+.speaker_as_it_was:
+	cmpa.w #-1, a5
+	beq.s .rez_as_it_was
+	set_rez a5, a4
+.rez_as_it_was:
+	rts
 
 ; Shared functions included at the end of the file
 ; Don't forget to include the macros for the shared functions at the top of file
