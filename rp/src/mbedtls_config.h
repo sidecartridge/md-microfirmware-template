@@ -110,6 +110,7 @@
 #define MBEDTLS_MD5_C                               // MD5
 #define MBEDTLS_POLY1305_C                          // Poly1305 MAC
 #define MBEDTLS_SHA256_C                            // SHA 256
+#define MBEDTLS_SHA384_C                            // SHA 384 (ECDSA-SHA384 certificate signatures, P-384 CAs)
 #define MBEDTLS_SHA512_C                            // SHA 512
 
 // Elliptic curves
