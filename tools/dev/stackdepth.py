@@ -24,13 +24,14 @@ edges = collections.defaultdict(set)
 indirect = collections.defaultdict(int)
 for root, _, files in os.walk(bdir):
     for fn in files:
-        if not fn.endswith('.ci'):
+        if not fn.endswith('.ci') or 'CompilerId' in root:  # CMake's probe has a main too
             continue
         txt = open(os.path.join(root, fn), errors='replace').read()
         for t, label in node_re.findall(txt):
             m = re.search(r'\\n(\d+) bytes', label)
             if m:
-                frames[t] = int(m.group(1))
+                # compiled twice (an app and its libraries): the largest counts
+                frames[t] = max(frames.get(t, 0), int(m.group(1)))
                 name = t.split(':')[-1]
                 defs_by_name[name].append(t)
         for s, t in edge_re.findall(txt):
