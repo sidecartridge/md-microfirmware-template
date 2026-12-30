@@ -47,6 +47,49 @@ def resolve(t):
     w = defs_by_name.get('__wrap_' + name, [])
     return w or cands
 
+# The deepest path below a function is the longest path that calls no function
+# twice. Below a function that is in no cycle of calls it is the same wherever
+# the search comes from, so it is kept; inside a cycle (printf's helpers call
+# each other) it depends on the functions already on the path and is searched
+# again each time. Keeping those too gave two answers for one build, by the
+# order Python happened to walk the calls in.
+sys.setrecursionlimit(10000)
+adj = {}
+def callees(t):
+    if t not in adj:
+        adj[t] = sorted({r for c in edges.get(t, ()) for r in resolve(c)})
+    return adj[t]
+
+def cyclic_nodes():
+    """The functions that are part of a cycle of calls (Tarjan's components)."""
+    index, low, stack, on, found, count = {}, {}, [], set(), set(), [0]
+    def visit(t):
+        index[t] = low[t] = count[0]
+        count[0] += 1
+        stack.append(t)
+        on.add(t)
+        for c in callees(t):
+            if c not in index:
+                visit(c)
+                low[t] = min(low[t], low[c])
+            elif c in on:
+                low[t] = min(low[t], index[c])
+        if low[t] == index[t]:
+            group = []
+            while True:
+                c = stack.pop()
+                on.discard(c)
+                group.append(c)
+                if c == t:
+                    break
+            if len(group) > 1 or t in callees(t):
+                found.update(group)
+    for t in sorted(set(frames) | set(edges)):
+        if t not in index:
+            visit(t)
+    return found
+
+cyclic = cyclic_nodes()
 memo = {}
 onstack = set()
 def depth(t):
@@ -56,14 +99,14 @@ def depth(t):
         return (0, [t + ' (recursion)'])
     onstack.add(t)
     best = (0, [])
-    for c in edges.get(t, ()):
-        for r in resolve(c):
-            d = depth(r)
-            if d[0] > best[0]:
-                best = d
+    for r in callees(t):
+        d = depth(r)
+        if d[0] > best[0]:
+            best = d
     onstack.discard(t)
     res = (frames.get(t, 0) + best[0], [t] + best[1])
-    memo[t] = res
+    if t not in cyclic:
+        memo[t] = res
     return res
 
 def short(t):
@@ -103,14 +146,14 @@ def path_to(src_name, dst_name):
             return None
         stack2.add(t)
         best = None
-        for c in edges.get(t, ()):
-            for r in resolve(c):
-                w = walk(r)
-                if w and (best is None or w[0] > best[0]):
-                    best = w
+        for r in callees(t):
+            w = walk(r)
+            if w and (best is None or w[0] > best[0]):
+                best = w
         stack2.discard(t)
         res = (frames.get(t, 0) + best[0], [t] + best[1]) if best else None
-        memo2[t] = res
+        if t not in cyclic:
+            memo2[t] = res
         return res
     best = None
     for s in defs_by_name.get(src_name, []):
