@@ -197,7 +197,8 @@ def build(port, ini_text, jobs):
     image = os.path.join(REPO, "rp", "src", "include", "target_firmware.h")
     for folder, _, files in os.walk(os.path.join(REPO, "target", "atarist", "src")):
         for name in files:
-            if os.path.getmtime(os.path.join(folder, name)) > os.path.getmtime(image):
+            # A minute more: a fresh clone writes them all at about the same time.
+            if os.path.getmtime(os.path.join(folder, name)) > os.path.getmtime(image) + 60:
                 print("WARNING: %s is newer than the cartridge image: build target/atarist, "
                       "or the old image is tested" % name)
     return subprocess.run([sys.executable, MDFW, "build", "-f", prepare(port, ini_text),

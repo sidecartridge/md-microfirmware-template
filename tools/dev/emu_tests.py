@@ -209,6 +209,7 @@ def state_when(emulator, machine, code, name, first=()):
     """Asks for the machine's state the next time the CPU gets to code, after the
     debugger commands in first. Call what it returns for the state, and the
     address on top of the stack."""
+    name = "%s%d" % (name, emulator.breakpoints)  # never an earlier state's files
     files = {what: (os.path.join(emulator.work, "%s-%x.bin" % (name, address)), address, size)
              for what, (address, size, only) in STATE.items() if machine.startswith(only)}
     stack = os.path.join(emulator.work, name + "-stack.bin")
