@@ -26,7 +26,7 @@ import re
 import sys
 import time
 
-from emu import FALCON_MODES, MACHINES, Stopped, find_picture, main, read_png
+from emu import FALCON_MODES, FRCLOCK, MACHINES, Stopped, find_picture, main, read_png
 
 # The screen modes the setup menu draws in, or changes and puts back.
 for name, base, monitor, mode in (
@@ -465,6 +465,14 @@ def test_guard(emulator, report, machine, boot):
     report.add(caller_tt0("c") is None, "_CPU says 68060: the guard does nothing")
 
 
+def emulated_sleep(emulator, seconds):
+    """Waits for seconds of the emulated machine, by TOS's frame counter: a hot
+    or busy computer can take far longer than that. Ends when the counter stops."""
+    end = emulator.long(FRCLOCK) + seconds * 60
+    while emulator.long(FRCLOCK) < end and emulator.alive():
+        time.sleep(0.5)
+
+
 def leave(emulator, report, machine, key, name, sentinel, start):
     """Leaves the menu with key. What comes next is for a person to judge."""
     before, tos = start(20)
@@ -479,11 +487,10 @@ def leave(emulator, report, machine, key, name, sentinel, start):
     got = emulator.long(SENTINEL)
     report.add(got == sentinel, "%r: the cartridge tells the ST" % key, "sentinel %d" % got)
     first = emulator.screenshot(name + "-first")
+    emulated_sleep(emulator, 20)
     if machine.startswith(("tt", "falcon")):
-        time.sleep(20)  # TOS 3 and 4 wait for the hard disk, until a key
-        emulator.type(" ")
-    # A TT then looks for SCSI drives.
-    time.sleep(100 if machine.startswith("tt") else 20)
+        emulator.type(" ")  # TOS 3 and 4 wait for the hard disk, until a key
+        emulated_sleep(emulator, 40)  # and then look for other drives
     shot = emulator.screenshot(name)
     gone = find_picture(read_png(shot), framebuffer_rows(
         emulator.peek(FRAMEBUFFER, 8000))) is None
