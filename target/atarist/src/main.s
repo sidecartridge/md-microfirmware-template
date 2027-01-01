@@ -177,6 +177,9 @@ first:
     even
 
 pre_auto:
+; The user's _conterm, for the way out: the menu sets its bit 3.
+	move.b _conterm.w, -(sp)	; a byte pushed through sp takes a whole word
+
 ; On a Mega STE, the cache off until the cartridge hands over: the setup menu
 ; talks to the cartridge all along, and with the cache on its commands never
 ; reach the RP. The speed stays the user's. The word under the return address
@@ -333,6 +336,7 @@ start_rom_code:
 boot_gem:
 	; If we get here, continue loading GEM
 	megaste_hand_back
+	move.b (sp)+, _conterm.w
     rts
 
 ; Dispatcher for the user firmware module. Reached on CMD_START via the
@@ -343,11 +347,12 @@ boot_gem:
 ; the same way md-drives-emulator's rom_function dispatches into
 ; GEMDRIVE/FLOPPYEMUL/ACSIEMUL/RTCEMUL.
 rom_function:
-	; The user firmware's rts goes back to TOS, so the Mega STE's word comes
-	; off the stack first and the user's cache setting is back. Code there
-	; that talks to the cartridge turns the cache off around each send
+	; The user firmware's rts goes back to TOS, so the Mega STE's word and
+	; _conterm come off the stack first, and the user's settings are back. Code
+	; there that talks to the cartridge turns the cache off around each send
 	; (megaste_cache_off / megaste_cache_back in inc/sidecart_macros.s).
 	megaste_hand_back
+	move.b (sp)+, _conterm.w
     jmp USERFW
 
 ; Shared functions included at the end of the file

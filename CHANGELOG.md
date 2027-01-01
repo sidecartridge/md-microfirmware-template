@@ -36,6 +36,9 @@
   slots, in any order, not just as many as there are defaults.
 - **A stored settings key is read within its 30 bytes.** The erased flash
   after the last entry has no terminator, and the check read past it.
+- **Leaving the setup menu puts `_conterm` back.** The menu sets its bit 3,
+  the shift keys' state with every key, and GEM and the user firmware
+  started with it still set.
 - `MAX_PROTOCOL_PAYLOAD_SIZE` is in parentheses: the payload buffer was
   4,160 bytes instead of 2,112.
 - The ROM3 capture ring has its own section at the start of RAM, so its
