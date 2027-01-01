@@ -39,13 +39,13 @@ for name, base, monitor, mode in (
     MACHINES[name] = MACHINES[base][:4] + (MACHINES[base][4] + ["--monitor", monitor],)
     if mode:
         FALCON_MODES[name] = mode
-# With the MMU, which has TT0. Slower: for the guard test.
+# With the MMU, which has TT0: for the guard test. Slower.
 for name in ("tt", "falcon"):
     MACHINES[name + "-mmu"] = MACHINES[name][:4] + (MACHINES[name][4] + ["--mmu", "on"],)
 FALCON_MODES["falcon-mmu"] = FALCON_MODES["falcon"]
 DEFAULT_MACHINES = ["st", "st-512k", "st-mono", "ste", "megaste", "tt", "tt-mono", "falcon",
                     "falcon-rgb", "falcon-true-colour", "falcon-st-medium", "falcon-st-high",
-                    "falcon-mono"]
+                    "falcon-mono", "tt-mmu", "falcon-mmu"]
 
 # The cartridge window (target/atarist/src/inc/sidecart_layout.s).
 SENTINEL = 0xFA2000
@@ -309,20 +309,21 @@ def test_firmware(emulator, report, machine, boot):
 def test_startup(emulator, report, machine, boot):
     """SYSBASE must be set by the time the cartridge's first code runs: the
     version there says whether the cookie jar can be trusted. Hatari starts with
-    clean memory, so the warm reset finds an odd address there and in COOKIES."""
+    clean memory, so the warm reset finds a wrong address there and an odd one in
+    COOKIES. SYSBASE's is even: the menu, still running, reads the version there."""
     tos = MACHINES[machine][3]
     check_menu(emulator, report, machine, "menu", boot)
     entry = emulator.long(0xFA0008) & 0xFFFFFF  # CA_INIT: pre_auto
     for reset in ("coldreset", "warmreset"):
         if reset == "warmreset":
-            emulator.poke(SYSBASE, OLD.to_bytes(4, "big"))
+            emulator.poke(SYSBASE, (OLD + 1).to_bytes(4, "big"))
             emulator.poke(COOKIES, OLD.to_bytes(4, "big"))
         path = emulator.peek_when(entry, SYSBASE, 4)
         emulator.send("hatari-shortcut " + reset)
         with open(emulator.result(path, 4, boot), "rb") as handle:
             header = int.from_bytes(handle.read(), "big")
         version = int.from_bytes(emulator.peek(header + 2, 2), "big")
-        report.add(header not in (0, OLD) and version == tos,
+        report.add(header not in (0, OLD + 1) and version == tos,
                    reset + ": the TOS header is known at the start",
                    "$%x, version $%04x" % (header, version))
         check_menu(emulator, report, machine, reset, boot)
@@ -428,6 +429,11 @@ def test_guard(emulator, report, machine, boot):
         print("  TT0 needs the MMU: use %s-mmu" % machine.split("-")[0])
         return
     check_menu(emulator, report, machine, "menu", boot)
+    # The registers before any send: at the cartridge's first instruction.
+    emulator.debug_when(emulator.long(0xFA0008), ["r"])
+    emulator.send("hatari-shortcut coldreset")
+    time.sleep(2)
+    check_menu(emulator, report, machine, "again", boot)
     ram = emulator.peek(0, 0x400000)
     at = ram.find(GUARD)
     if not report.add(at > 0 and ram.find(GUARD, at + 1) < 0, "the menu's copy of the guard is found",
@@ -456,11 +462,12 @@ def test_guard(emulator, report, machine, boot):
     first, second = caller_tt0("a"), caller_tt0("b")
     report.add(first is not None and second is not None, "a 68030: the guard runs the send")
     with open(os.path.join(emulator.work, "hatari.log"), errors="replace") as handle:
-        during = re.findall(r"^TT0: ([0-9A-F]{8})", handle.read(), re.M)
+        found = re.findall(r"^TT0: ([0-9A-F]{8})", handle.read(), re.M)
+    start, during = bytes.fromhex(found[0]) if found else None, found[1:]
     report.add(during == ["00008614"] * 2, "TT0 is the guard's during a send", ", ".join(during))
-    report.add(first == second and first not in (bytes(4), GUARD[2:6]),
-               "TT0 is the caller's again after a send",
-               "%s, %s" % (first and first.hex(), second and second.hex()))
+    report.add(start not in (None, bytes(4), GUARD[2:6]) and first == second == start,
+               "TT0 is TOS's before and after a send",
+               ", ".join(value.hex() if value else "none" for value in (start, first, second)))
     emulator.poke(cpu, (60).to_bytes(4, "big"))
     report.add(caller_tt0("c") is None, "_CPU says 68060: the guard does nothing")
 
@@ -487,10 +494,12 @@ def leave(emulator, report, machine, key, name, sentinel, start):
     got = emulator.long(SENTINEL)
     report.add(got == sentinel, "%r: the cartridge tells the ST" % key, "sentinel %d" % got)
     first = emulator.screenshot(name + "-first")
-    emulated_sleep(emulator, 20)
     if machine.startswith(("tt", "falcon")):
+        emulated_sleep(emulator, 20)
         emulator.type(" ")  # TOS 3 and 4 wait for the hard disk, until a key
         emulated_sleep(emulator, 40)  # and then look for other drives
+    else:
+        emulated_sleep(emulator, 100)  # an ST's desktop took up to 66
     shot = emulator.screenshot(name)
     gone = find_picture(read_png(shot), framebuffer_rows(
         emulator.peek(FRAMEBUFFER, 8000))) is None

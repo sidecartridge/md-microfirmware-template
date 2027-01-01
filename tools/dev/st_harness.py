@@ -67,6 +67,17 @@ def run(*args, cwd=REPO, timeout=900, env=None):
     return p.returncode, p.stdout + p.stderr
 
 
+def lost_headers(elf):
+    """(the command of the last frame whose header arrived whole, how many headers
+    came after it without their bit 0), from the capture ring."""
+    defs = swd.include_defines()
+    header = defs["PROTOCOL_HEADER"]
+    words = [s ^ defs["CHANDLER_ADDRESS_HIGH_BIT"] for s in swd.ring_snapshot(elf)[0]]
+    whole = [i for i, word in enumerate(words[:-1]) if word == header]
+    last = whole[-1] if whole else -1
+    return words[last + 1] if whole else None, words[last + 1:].count(header & ~1)
+
+
 class LogCursor:
     def __init__(self):
         self.pos = os.path.getsize(LOG) if os.path.exists(LOG) else 0
@@ -278,6 +289,9 @@ def main():
     args = ap.parse_args()
     if args.no_guard and not args.no_mark:
         ap.error("--no-guard is the control for --no-mark: give both")
+    if args.no_mark and args.oversize:
+        ap.error("--oversize sends its frame outside the senders, without their protection: "
+                 "it proves nothing with --no-mark")
 
     if not args.no_build:
         build(args.oversize, args.long, MSTE_SETTINGS.get(args.mste, -1), args.no_mark,
@@ -311,7 +325,17 @@ def main():
     run(sys.executable, os.path.join(DEV, "swd.py"), "key", "\n")
     time.sleep(1.0)
     write_sentinel(sent, CMD_NOP)      # so the ST's closing reboot lands in the menu
-    done = cur.wait(r"Command ID: 32639\.", 30 if args.no_guard else 240)
+    lost = []
+    if args.no_guard:
+        print("  the control: the ST will seem stuck for some minutes, and is meant to. Do not "
+              "flash or reset\n  anything before this ends: it runs from the cartridge")
+        cur.wait(r"Command ID: 32529\.", 60)      # $7F11, the last one with the mark
+        for _ in range(3):
+            time.sleep(3)
+            lost.append(lost_headers(elf))
+        done = wait_st_menu(elf, 420)             # it gives up each command, then reboots
+    else:
+        done = cur.wait(r"Command ID: 32639\.", 240)
     elapsed = time.time() - t0
     text = cur.new()
     rep = parse_reports(text)
@@ -359,37 +383,42 @@ def main():
         check("T7 a 68030 had the cartridge marked \"cache inhibit\"", before and before & 0x40,
               f"descriptor 0x{before:08x} at 0x{val(0x7F11, 1, 0):x}" if before else "no mark found")
         if args.no_guard:
-            later = sorted(hex(c) for c in rep if c >= 0x7F00 and c not in (0x7F10, 0x7F00, 0x7F11))
-            check("T7 the control: without the mark and the guard no command arrives", not later,
+            later = sorted(hex(c) for c in rep if 0x7F00 <= c < 0x7F80
+                           and c not in (0x7F10, 0x7F00, 0x7F11))
+            check("T7 the control: no command arrives without the mark and the guard", not later,
                   f"arrived: {later or 'none'}")
-            print("  the ST goes on trying for some minutes; `swd.py ring` shows its headers as $ABCC")
-            return 1 if any(not c["ok"] for c in checks) else 0
-        after = val(0x7F12, 0)
-        check("T7 the mark stayed cleared to the end", after and not after & 0x40,
-              f"descriptor 0x{after:08x}" if after is not None else "no report")
-    for cid, name in ((0x7F02, "send_sync"), (0x7F04, "send_write_sync")):
-        d0, sr = val(cid, 0), val(cid, 1, 0)
-        z = sr >> 2 & 1
-        check(f"T1 {name} returns d0 = 0 with Z set", d0 is not None and (d0 & 0xFFFF) == 0 and z,
-              f"d0={d0 & 0xFFFF:#06x} Z={z}" if d0 is not None else "no report")
-    # What each send keeps (CLAUDE.md): send_sync d1-d6, send_write_sync d1-d5 and a4.
-    for i, (name, kept) in enumerate((("send_sync", 0x03F), ("send_write_sync", 0x81F))):
-        mask = val(0x7F07, i)
-        check(f"T2 {name} keeps {regs(kept)}", mask is not None and not mask & kept,
-              f"changes {regs(mask)}" if mask is not None else "no report")
-    tests = [(3, 0x7F09, "small (4 B)", 100), (4, 0x7F0B, "big (1 KB)", 10)]
-    if args.long:
-        tests.append((6, 0x7F1F, "long burst (1 KB)", 3000))
-    for t, cid, name, want in tests:
-        ticks, fails, n = (val(cid, i) for i in range(3))
-        check(f"T{t} {want} {name} commands, none failed",
-              n == want and fails == 0,
-              f"{n} sent, {fails} failed, {ticks * 5} ms, {ticks * 5 / max(n, 1):.1f} ms each"
-              if n is not None else "no report")
-    if args.oversize:
-        v = val(0x7F0E, 0)
-        check("T5 a command after an oversize frame is answered", v == 0,
-              "answered" if v == 0 else "NOT answered" if v is not None else "no report")
+            check("T7 the control: the ST went on sending, each header without its bit 0",
+                  any(command == 0x7F11 and n >= 3 for command, n in lost),
+                  ", ".join(f"{n} headers $ABCC after command {command and hex(command)}"
+                            for command, n in lost))
+        else:
+            after = val(0x7F12, 0)
+            check("T7 the mark stayed cleared to the end", after and not after & 0x40,
+                  f"descriptor 0x{after:08x}" if after is not None else "no report")
+    if not args.no_guard:
+        for cid, name in ((0x7F02, "send_sync"), (0x7F04, "send_write_sync")):
+            d0, sr = val(cid, 0), val(cid, 1, 0)
+            z = sr >> 2 & 1
+            check(f"T1 {name} returns d0 = 0 with Z set", d0 is not None and (d0 & 0xFFFF) == 0 and z,
+                  f"d0={d0 & 0xFFFF:#06x} Z={z}" if d0 is not None else "no report")
+        # What each send keeps (CLAUDE.md): send_sync d1-d6, send_write_sync d1-d5 and a4.
+        for i, (name, kept) in enumerate((("send_sync", 0x03F), ("send_write_sync", 0x81F))):
+            mask = val(0x7F07, i)
+            check(f"T2 {name} keeps {regs(kept)}", mask is not None and not mask & kept,
+                  f"changes {regs(mask)}" if mask is not None else "no report")
+        tests = [(3, 0x7F09, "small (4 B)", 100), (4, 0x7F0B, "big (1 KB)", 10)]
+        if args.long:
+            tests.append((6, 0x7F1F, "long burst (1 KB)", 3000))
+        for t, cid, name, want in tests:
+            ticks, fails, n = (val(cid, i) for i in range(3))
+            check(f"T{t} {want} {name} commands, none failed",
+                  n == want and fails == 0,
+                  f"{n} sent, {fails} failed, {ticks * 5} ms, {ticks * 5 / max(n, 1):.1f} ms each"
+                  if n is not None else "no report")
+        if args.oversize:
+            v = val(0x7F0E, 0)
+            check("T5 a command after an oversize frame is answered", v == 0,
+                  "answered" if v == 0 else "NOT answered" if v is not None else "no report")
     check("the tests finished and the ST is back in the setup menu", done and back,
           f"finished {done}, back {back}")
     check("the RP kept running, with no fault", rc == 0 and not faults,

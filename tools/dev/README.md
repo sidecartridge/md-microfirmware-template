@@ -284,8 +284,10 @@ python3 tools/dev/download_harness.py                        # real downloads, c
   - T6 (`--long`): a burst of 3,000 commands of 1 KB, about 7 s.
   - T7 (`--no-mark`): on a Falcon, the run without TOS's "cache inhibit" mark of the cartridge
     and with the data cache off, which loses bit 0 of every address unless the senders protect
-    themselves. `--no-guard` with it is the control: no command may arrive. Never run it with the
-    data cache on: a Falcon hung. Only a real Falcon loses the bit.
+    themselves. Never run it with the data cache on: a Falcon hung. Only a real Falcon loses the
+    bit. `--no-guard` with it is the control: no command may arrive, the capture ring must show
+    headers as `$ABCC`, and the ST must come back to the menu by itself. That takes some minutes,
+    in which it seems stuck: don't flash or reset, as it runs from the cartridge.
 
   On a Mega STE `--mste 8|16|16c` sets the speed and cache for the run, as a user would (the
   test program turns the cache off around its sends, as any user firmware must, and puts the
