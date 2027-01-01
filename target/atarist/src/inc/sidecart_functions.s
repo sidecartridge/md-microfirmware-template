@@ -121,9 +121,15 @@ get_tos_version:
 ; nothing is done. A 68000 has no CACR, and is told by _longframe before any
 ; variable is read: the setup menu, in main.s, sends before any driver has
 ; written the machine, and reading the wrong place put a Mega STE into four
-; bombs. Keeps every register.
+; bombs. TOS before 1.06 runs on a 68000 only and can leave anything in _longframe
+; after a reset, so its version is asked first. Keeps every register.
 clear_caches:
 clear_icache_after_copy:                ; its name when it cleared only that one
+    move.l a0, -(sp)
+    move.l _sysbase.w, a0
+    cmp.w #$0106, 2(a0)
+    movea.l (sp)+, a0                   ; the flags stay
+    blo.s .clear_icache_done
     tst.w $59e.w                        ; _longframe: 0 on a 68000
     beq.s .clear_icache_done
     cmp.l #COOKIE_JAR_TT, HARDWARE_TYPE_ADDR

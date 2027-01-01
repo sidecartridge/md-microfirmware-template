@@ -772,7 +772,7 @@ The app in `main.s` is a very simple app. In fact, is deliberately simple on pur
 2. Depending on the resolution, copies the frame buffer in the ROM cartridge memory and display it in LOW or HIGH resolution.
 3. Checks for the keystrokes and send the commands
 4. If some of the commands wants to continue to GEM or RESET, do it.
-5. On `CMD_START` (sentinel value `4`), branches to `rom_function`, which `jmp`s to the user firmware module at `USERFW = $FA0800`.
+5. On `CMD_START` (sentinel value `4`), branches to `rom_function` and from there to `leave_to_userfw`, which gives the machine back as TOS had it and `jmp`s to the user firmware module at `USERFW = $FA0800`.
 
 It's very important to note that this app does not use a single byte of RAM memory at all (except the screen or system variables, obviously) so all developers must take these three ways:
 1. Develop the app without using the RAM memory. Challenging, but possible sending the data to store as a command and letting the microcontroller shared memory space to handle the trick. 
@@ -825,7 +825,7 @@ Adding more modules (mirroring md-drives-emulator's `gemdrive.ld` pattern):
 1. Pick an offset within the cartridge budget and add a new `.text_<name> 0x????? : { <name>.o(.text) }` section to `userfw.ld`.
 2. Mirror the offset on the m68k side with an `equ (ROM4_ADDR + $????)` symbol in `inc/sidecart_layout.s`.
 3. Add the `.o` target to `target/atarist/Makefile` and link it in. A module that talks to the RP includes the same files as `userfw.s` and ends with the NOP tail.
-4. Either chain modules from `rom_function` (e.g. `jsr GEMDRIVE / jsr FLOPPYEMUL / jmp USERFW`), or add a new sentinel command and dispatch from `check_commands`.
+4. Either chain modules in `leave_to_userfw`, after its `bsr leave_terminal` and `megaste_hand_back` (e.g. `jsr GEMDRIVE / jsr FLOPPYEMUL / jmp USERFW`), or add a new sentinel command and dispatch from `check_commands`.
 
 #### The Transmision Protocol (TPROTOCOL)
 

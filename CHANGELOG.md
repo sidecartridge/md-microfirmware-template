@@ -11,7 +11,12 @@
   from user mode puts `SENDER_GUARD equ 0` before
   `include "inc/sidecart_functions.s"`, and does without the 68030
   protection below.
-- **`main.s` has about 130 bytes left** of its 2 KB (it had about 440),
+- **Every module that includes `inc/sidecart_functions.s` grows by about
+  140 bytes.** `SENDER_GUARD equ 0` gives back 110 of them. New global
+  names in that file, which an app's own code can no longer use:
+  `cartridge_guard`, `guard_done`, `empty_data_cache`, `cpu_type`,
+  `clear_caches`, and `find_cookie` in `main.s`.
+- **`main.s` has about 110 bytes left** of its 2 KB (it had about 440),
   and the assembly now stops when it goes past them. If you added code
   there, `DRAW_TT_HIGH equ 0` gives back about 120: the menu is then
   unreadable on a TT's large mono monitor.

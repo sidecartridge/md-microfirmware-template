@@ -5,7 +5,7 @@
 ; This module is the m68k-side "user firmware" that main.s hands control
 ; to once the RP signals CMD_START via the cartridge sentinel. The
 ; cartridge image places this file at offset $0800 (USERFW = $FA0800);
-; main.s reaches it through `rom_function: jmp USERFW`. It runs from the
+; main.s reaches it through `leave_to_userfw`. It runs from the
 ; cartridge, and is linked at offset $0800 rather than at $FA0800, so
 ; everything in it must be PC-relative (`lea label(pc), a0`).
 ;

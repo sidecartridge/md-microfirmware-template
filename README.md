@@ -26,7 +26,7 @@ The cartridge image is split via `target/atarist/src/userfw.ld` into two section
 - `main.s` at offset `0x0000` (`$FA0000`, 2 KB) — boot, dispatch, terminal.
 - `userfw.s` at offset `0x0800` (`$FA0800`, 6 KB) — your app-specific m68k code.
 
-`main.s` exposes the user firmware as `USERFW equ (ROM4_ADDR + $800)`. When the RP-side terminal command `f` (`[F]irmware`) is selected, the RP writes `CMD_START = 4` to the cartridge sentinel; the m68k's vsync-polled `check_commands` dispatches to `rom_function`, which `jmp`s to `USERFW`. The default `userfw.s` ships with a Cconws demo that prints `Example firmware load...` to the screen — replace the body with your own logic.
+`main.s` exposes the user firmware as `USERFW equ (ROM4_ADDR + $800)`. When the RP-side terminal command `f` (`[F]irmware`) is selected, the RP writes `CMD_START = 4` to the cartridge sentinel; the m68k's vsync-polled `check_commands` dispatches to `rom_function`, and `leave_to_userfw` puts the screen back and `jmp`s to `USERFW`. The default `userfw.s` ships with a Cconws demo that prints `Example firmware load...` to the screen — replace the body with your own logic.
 
 **Commands must be sent in supervisor mode.** Code started from the cartridge already is. From user mode a send is a bus error on every machine, unless the module puts `SENDER_GUARD equ 0` before it includes `inc/sidecart_functions.s`; its commands are then not protected on a Falcon or a TT. An interrupt handler may send, if it cannot interrupt another send. See "the 68030" in `programming.md`.
 
