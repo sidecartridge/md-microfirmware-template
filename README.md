@@ -30,6 +30,13 @@ The cartridge image is split via `target/atarist/src/userfw.ld` into two section
 
 Adding more modules follows the same `gemdrive.ld`-style pattern used by `md-drives-emulator`: place each new `.text` section in `userfw.ld`, mirror the offset with an `equ` in `main.s`, and add the `.o` target to `target/atarist/Makefile`.
 
+## Credits
+
+[EmuMD](https://github.com/neilrackett/emumd), by [Neil Rackett](https://neilrackett.com/atarist),
+runs the firmware in EmuMD's fork of Hatari.
+
+Keep this credit in an app you make from this template.
+
 ## License
 
 The source code of the project is licensed under the GNU General Public License v3.0. The full license is accessible in the [LICENSE](LICENSE) file. 

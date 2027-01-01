@@ -1,8 +1,42 @@
 # Developer tools
 
-Host-side tools for working on this microfirmware with the hardware attached: a SidecarTridge
+Host-side tools for working on this microfirmware, in an emulated Atari (the first section) and
+with the hardware attached (the rest): a SidecarTridge
 Multi-device on an Atari ST, with a Raspberry Pi Debug Probe wired to the RP2040's SWD pins and to
 its debug UART (GPIO 0/1). Python tools use the standard library only.
+
+## In an emulated Atari: `emu_tests.py`
+
+[EmuMD](https://github.com/neilrackett/emumd), by [Neil Rackett](https://neilrackett.com/atarist),
+builds the firmware's own C code for this computer and runs it in its fork of Hatari, which boots
+the real cartridge image. Run these tests after a change, before you flash the device. No
+hardware is needed.
+
+Once, to get EmuMD (the firmware's build leaves it out) and build its Hatari:
+
+```bash
+git submodule update --init --checkout emu/emumd
+make -C emu/emumd hatari            # or EMUMD_HATARI=<a Hatari that loads .mdfw files>
+export TOS_DIR=<your TOS images>    # named as in MACHINES, in emu.py
+```
+
+Then:
+
+```bash
+python3 tools/dev/emu_tests.py build
+python3 tools/dev/emu_tests.py run                          # every test on every machine
+python3 tools/dev/emu_tests.py run --machine ste --test menu
+```
+
+The cartridge image comes from `rp/src/include/target_firmware.h`: after a change in
+`target/atarist`, build that first. Look at the pictures listed as LOOK at the end: GEM and the
+user firmware are for a person to judge. The results are in `logs/emu/`.
+
+- `emu.py` is the part any app shares: the machines, the build and the checks.
+- `emu_tests.py` is this app's tests. Replace them with your own.
+
+It cannot replace the device: EmuMD has no PIO, DMA, XIP stream or RP2040 memory map, and times
+nothing. The bus, the capture ring, Wi-Fi and a release's sign-off need the hardware.
 
 ## Firmware support these tools rely on
 

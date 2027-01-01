@@ -14,6 +14,12 @@
 - `CLAUDE.md` says where the release UUID lives: the `APP_UUID` secret
   of the GitHub repository, used by CI on pull requests and on the tag,
   with the development UUID as the fallback and for local builds.
+- **The firmware runs in an emulated Atari**, with EmuMD by Neil Rackett
+  and its fork of Hatari. `tools/dev/emu_tests.py` builds it and tests the
+  setup menu, the settings and both ways out of the menu on an ST, an STE
+  and a Mega STE. EmuMD is the submodule `emu/emumd`, which the firmware's
+  build does not fetch. `tools/dev/README.md` has the setup. An app that
+  uses it keeps the credit in `README.md`.
 - CI installs `stcmd` from the atarist-toolkit-docker v1.5.0 installer
   (it was v1.2.1). The image it runs does not change.
 - **An HTTPS build accepts certificates signed with SHA-384**, as P-384

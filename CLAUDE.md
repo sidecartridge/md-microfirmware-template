@@ -51,7 +51,9 @@ Build flow (orchestrated by `build.sh`). Every script stops at the first failing
 - `upload_s3.sh <file>` is a manual one-off uploader; needs `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`.
 
 ### Tests / verification
-There is no test suite, and no way to run this off-hardware. "Verification" is: the build succeeds (including the 8 KB cartridge assertion), the UF2 boots on the device, and you interact with it manually over the serial debug console and the ST terminal menu.
+Verification is: the build succeeds (including the 8 KB cartridge assertion), `tools/dev/emu_tests.py` passes in an emulated Atari, the UF2 boots on the device, and you interact with it manually over the serial debug console and the ST terminal menu.
+
+- **EmuMD runs the firmware without hardware.** `emu_tests.py build`, then `run`, test the setup menu, the settings and both ways out of the menu on an ST (512 KB and mono too), an STE and a Mega STE, in minutes (`tools/dev/README.md` has the setup). Run it after a change to either side. `tools/dev/emu.py` is shared with other apps: put this app's tests in `emu_tests.py`. EmuMD has no PIO, DMA, XIP stream or RP2040 memory map and times nothing, so the bus, the capture ring and sign-off stay on the device. It is the submodule `emu/emumd`, set to `update = none` so that the firmware's build does not fetch it.
 
 - `DPRINTF` / `DPRINTFRAW` (`rp/src/include/debug.h`) compile to nothing unless `_DEBUG != 0`, and `pico_enable_stdio_uart` is only turned on for debug builds — so a `release` UF2 prints nothing at all. Build with `./build.sh <board> debug <uuid>` to get a serial console. (Up to v1.2.1 `rp/src/CMakeLists.txt` turned `DEBUG_MODE=0` into `_DEBUG=1`, so every "release" build was a debug build; if a release build ever prints, check `-D_DEBUG=` in its `flags.make`.)
 - On-chip debugging is via a Picoprobe/Debug Probe and the `cortex-debug` VS Code launch config in `.vscode/launch.json`; it needs `ARM_GDB_PATH` and `PICO_OPENOCD_PATH` exported. CMake source dir is `rp/src`, build dir is `rp/build`.
@@ -254,6 +256,7 @@ For an assistant that does not read this file automatically, the same guide publ
 ## Editing guardrails
 
 - **Never modify** `pico-sdk/`, `pico-extras/`, or `fatfs-sdk/` — they are git submodules pinned to specific upstream revisions, and the build re-pins them on every run. To change FatFs configuration, edit `rp/src/ff/ffconf.h` (project-owned override); the include path is set up so this file wins over the submodule's default.
+- **Never remove the credit to Neil Rackett for EmuMD**, in `README.md` and at the head of `tools/dev/emu.py`. Every repository that uses EmuMD carries it, apps made from this template included.
 - Don't touch `main.c` for feature work — start in `emul.c`.
 - Match the existing C style (clang-format config in `.clang-format`, clang-tidy in `.clang-tidy`). VS Code runs both. The command-line build runs neither, so a clean build is not a clang-tidy pass.
 
