@@ -225,16 +225,17 @@ The download profile (`APP_DOWNLOAD_HTTPS`) changes the budget. Measured with
 `tools/dev/download_harness.py`'s downloads, redirect chains and RSA-2048 and ECDSA handshakes
 included:
 
-- **HTTP (the default):** the numbers above. A release build: flash 505,284 bytes, static RAM
-  68,968, heap 115,696. Downloads took core 0's
+- **HTTP (the default):** the numbers above. A release build of v1.4.0: flash 505,484 bytes,
+  static RAM 60,784, heap 128,512. Downloads took core 0's
   stack to 1,892 bytes and lwIP's pools to 5 of 12 pbufs and 4 of 16 segments, with no failed
   allocation.
 - **HTTPS:** the larger lwIP window and pools cost every build about 31 KB of static RAM (release:
-  static RAM 100,672, heap 83,992). An app that downloads also gets mbedTLS, about 120 KB of
+  static RAM 92,488, heap 96,808). An app that downloads also gets mbedTLS, about 120 KB of
   flash (debug build: 571,984 → 694,328 bytes; the template itself calls no download, so its
   release image leaves it out), and TLS sessions on the heap, about 40 KB at the peak. A TLS
   handshake took core 0's stack to 3,376 bytes (Cloudflare's elliptic-curve one; 2,000-2,400 for
-  RSA servers), too close to 4 KB, so an HTTPS build gives core 0 `SCRATCH_X` as well: 8 KB, the
+  RSA servers), measured in v1.3.0, before the
+  SHA-384 cipher suites, like the heap's peak below), too close to 4 KB, so an HTTPS build gives core 0 `SCRATCH_X` as well: 8 KB, the
   guard at its bottom (`__core0_stack_takes_scratch_x` in `memmap_rp.ld`). The debug build's heap,
   61.0 KB, peaked at 49.0 KB (9.1 KB at rest). lwIP's pbuf pool peaked at 25 of 32, with no
   failed allocation; with 24, a 1 MB HTTPS download ran it out twice, because the TLS layer
