@@ -191,8 +191,8 @@ probe until it ends: to look at the device during a press, put the reads in that
 `key`, `app` and `inject` need a `debug` build. They write a small mailbox in RAM
 (`rp/src/include/devhooks.h`, found by its `devhooksMailbox` symbol) and wait for the main loop to
 acknowledge it. `key` and `inject` queue a protocol command as if the ST had sent it, through
-`chandler_injectProtocol()`, so the firmware handles it through its normal path: the same
-callbacks, the same answer. The setup terminal is line-based, so a menu command is its key and
+`chandler_injectProtocol()`, so the firmware handles it through its normal path, the same
+callbacks, but it gets no answer: the ST did not ask. The setup terminal is line-based, so a menu command is its key and
 then Enter (`swd.py key h`, then `swd.py key $'\n'`). `app NAME` runs the app command defined as
 `DEVHOOKS_APP_<NAME>` in `rp/src/include/emul.h`, handled by `emul_devhooksApp()`:
 

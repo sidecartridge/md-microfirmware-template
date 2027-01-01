@@ -46,7 +46,7 @@ If you want to contribute to the projects as a developer, you'll need a Raspberr
 
 - Visual Studio Code is highly recommended if you want to debug the code. You can find the configuration files in the `.vscode` folder. 
 
-- An Atari ST/STE/MegaST/MegaSTE computer. You can also use an emulator such as Hatari or STEEM for testing purposes, but you cannot really test any real functionality of the app without a real computer.
+- An Atari ST/STE/MegaST/MegaSTE computer. `tools/dev/emu_tests.py` runs the firmware in an emulated one (see `tools/dev/README.md`), but not the cartridge bus nor anything that depends on timing: for those you need the real computer.
 
 ### Setup a Raspberry Pi Pico development environment from scratch
 
@@ -788,7 +788,7 @@ The cartridge image is split into two `.text` sections by `target/atarist/src/us
 | `0x000000`  | `$FA0000`       | 2 KB    | `main.s` — boot + dispatch    |
 | `0x000800`  | `$FA0800`       | 6 KB    | `userfw.s` — user firmware    |
 
-`USERFW equ (ROM4_ADDR + $800)` names the entry. Once the RP writes `CMD_START` to the cartridge sentinel, `main.s`'s `check_commands` macro `beq`s to `rom_function`, which puts back a Mega STE's cache setting and does `jmp USERFW`. The top of the stack is then TOS's return address: an `rts` from the user firmware lets TOS carry on booting, as the demo does.
+`USERFW equ (ROM4_ADDR + $800)` names the entry. Once the RP writes `CMD_START` to the cartridge sentinel, `main.s`'s `check_commands` macro `beq`s to `rom_function`, which jumps to `leave_to_userfw`: that puts back the resolution, `_conterm`, a TT's speaker and a Mega STE's cache setting, and does `jmp USERFW`. The top of the stack is then TOS's return address: an `rts` from the user firmware lets TOS carry on booting, as the demo does.
 
 How to launch the user firmware:
 - From the RP/terminal side: pick `[F]irmware` in the menu (key `f`). The `cmdFirmware` handler in `rp/src/emul.c` writes `DISPLAY_COMMAND_START` (= `4` = `CMD_START`) to the cartridge sentinel via `SEND_COMMAND_TO_DISPLAY`. The m68k's vsync-polled `check_commands` then dispatches to `USERFW`. The command is refused until the RP has had the ST's hello since it started: after an RP-only reboot, reset the ST first.

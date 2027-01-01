@@ -2,13 +2,31 @@
 
 ## v1.4.0 (unreleased)
 
+### Before you update an app built from v1.3.x
+
+- **`main.s` has about 240 bytes left** of its 2 KB (it had about 440),
+  and the assembly now stops when it goes past them. If you added code
+  there, `DRAW_TT_HIGH equ 0` gives back about 120: the menu is then
+  unreadable on a TT's large mono monitor.
+- **The setup menu's loop in `main.s` keeps a4, a5, a6 and d7's high
+  word** from its start until `leave_terminal`. Code you added there must
+  keep them too.
+- **A terminal command no longer gets the keys typed while it runs**, so
+  one that waits for a key through `term_loop()` waits for ever.
+- **The user firmware starts with `_conterm` and the resolution as TOS had
+  them.** If it reads the shift keys with `Bconin`, set bit 3 of `_conterm`
+  itself.
+- **`make tag` needs `RELEASE_ACONFIG_VERSION` in the `Makefile`** to be
+  your app's settings version, if that is not 1.
+
 ### Changed
 
 - **`make tag` checks the settings version first.** It runs the new
   `make check-release`, which stops with an error unless
   `ACONFIG_VERSION_NUMBER` in `rp/src/include/aconfig.h` equals
   `RELEASE_ACONFIG_VERSION` in the `Makefile` (1), so a value used only
-  while developing never reaches a release. An app that raises the
+  while developing never reaches a release. It reads the last commit, and
+  the release workflow runs it too. An app that raises the
   version, to start its stored settings again from the defaults, raises
   both.
 - `CLAUDE.md` says where the release UUID lives: the `APP_UUID` secret
