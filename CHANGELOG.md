@@ -15,7 +15,8 @@
   140 bytes.** `SENDER_GUARD equ 0` gives back 110 of them. New global
   names in that file, which an app's own code can no longer use:
   `cartridge_guard`, `guard_done`, `empty_data_cache`, `cpu_type`,
-  `clear_caches`, and `find_cookie` in `main.s`.
+  `clear_caches`, `_sysbase` unless it is defined before the include, and
+  `find_cookie` in `main.s`.
 - **`main.s` has about 110 bytes left** of its 2 KB (it had about 440),
   and the assembly now stops when it goes past them. If you added code
   there, `DRAW_TT_HIGH equ 0` gives back about 120: the menu is then

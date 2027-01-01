@@ -225,7 +225,7 @@ The download profile (`APP_DOWNLOAD_HTTPS`) changes the budget. Measured with
 `tools/dev/download_harness.py`'s downloads, redirect chains and RSA-2048 and ECDSA handshakes
 included:
 
-- **HTTP (the default):** the numbers above. A release build of v1.4.0: flash 505,484 bytes,
+- **HTTP (the default):** the numbers above. A release build of v1.4.0: flash 505,500 bytes,
   static RAM 60,784, heap 128,512. Downloads took core 0's
   stack to 1,892 bytes and lwIP's pools to 5 of 12 pbufs and 4 of 16 segments, with no failed
   allocation.

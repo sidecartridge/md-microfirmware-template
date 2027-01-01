@@ -292,6 +292,8 @@ def main():
     if args.no_mark and args.oversize:
         ap.error("--oversize sends its frame outside the senders, without their protection: "
                  "it proves nothing with --no-mark")
+    if args.no_guard and args.long:
+        ap.error("--long would keep the control retrying for half an hour: leave it out")
 
     if not args.no_build:
         build(args.oversize, args.long, MSTE_SETTINGS.get(args.mste, -1), args.no_mark,
@@ -332,7 +334,10 @@ def main():
         cur.wait(r"Command ID: 32529\.", 60)      # $7F11, the last one with the mark
         for _ in range(3):
             time.sleep(3)
-            lost.append(lost_headers(elf))
+            try:
+                lost.append(lost_headers(elf))
+            except swd.SwdError as e:             # one good read of the three is enough
+                print(f"  the capture ring was not read: {e}")
         done = wait_st_menu(elf, 420)             # it gives up each command, then reboots
     else:
         done = cur.wait(r"Command ID: 32639\.", 240)

@@ -499,7 +499,7 @@ def leave(emulator, report, machine, key, name, sentinel, start):
         emulator.type(" ")  # TOS 3 and 4 wait for the hard disk, until a key
         emulated_sleep(emulator, 40)  # and then look for other drives
     else:
-        emulated_sleep(emulator, 100)  # an ST's desktop took up to 66
+        emulated_sleep(emulator, 100)  # an ST's menu stayed for up to 81
     shot = emulator.screenshot(name)
     gone = find_picture(read_png(shot), framebuffer_rows(
         emulator.peek(FRAMEBUFFER, 8000))) is None
