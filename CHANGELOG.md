@@ -14,6 +14,40 @@
 - `CLAUDE.md` says where the release UUID lives: the `APP_UUID` secret
   of the GitHub repository, used by CI on pull requests and on the tag,
   with the development UUID as the fallback and for local builds.
+- CI installs `stcmd` from the atarist-toolkit-docker v1.5.0 installer
+  (it was v1.2.1). The image it runs does not change.
+- **An HTTPS build accepts certificates signed with SHA-384**, as P-384
+  CAs sign them; before, the handshake with such a server failed. It also
+  offers the SHA-384 cipher suites now, AES-256 first. HTTP builds do not
+  change.
+- `.clang-tidy` lets `module_camelBack` function names through, and two
+  checks that do not suit this C code are off.
+
+### Fixed
+
+- **A key typed while a command runs is dropped** instead of running a
+  second command inside the first. `term_setBusy()` does the same for
+  long work outside a command.
+- **`erase` leaves the default settings in RAM.** It used to leave none,
+  and a download after it read its folder through NULL. A download
+  without a `FOLDER` setting is refused.
+- **Global settings**: the defaults table is passed with its own size (the
+  load read past its end), and stored entries are read up to the area's
+  slots, in any order, not just as many as there are defaults.
+- **A stored settings key is read within its 30 bytes.** The erased flash
+  after the last entry has no terminator, and the check read past it.
+- `MAX_PROTOCOL_PAYLOAD_SIZE` is in parentheses: the payload buffer was
+  4,160 bytes instead of 2,112.
+- The ROM3 capture ring has its own section at the start of RAM, so its
+  16 KB alignment no longer leaves a gap before `.bss`.
+- Commands injected by the probe get no answer and are counted apart
+  (`chandlerInjected`, shown by `swd.py counters`).
+- `main.s` copies its code to RAM in whole longs, rounded up, so its last
+  word is never left behind.
+- `reset_device()` prints its wait once.
+- `tools/dev/stackdepth.py` gives one answer for one build. It could
+  report less stack than the build needs: measure again any figure a
+  decision rests on.
 
 ## v1.3.0 (2026-09-29) - release
 
