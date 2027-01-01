@@ -22,6 +22,13 @@ COMMAND_SYNC_USE_DSKBUF                 equ 0       ; Use different disk buffers
                                                     ; 1: Use the disk buffer to store the code. Safe
                                                     ; 0: Use the ROM address to store the code. Safe
 
+; WARNING: with the guard, a send from USER MODE is a bus error on EVERY machine,
+; a plain ST included: it reads a system variable to know the processor. A module
+; that sends from user mode must put "SENDER_GUARD equ 0" before this include.
+    ifnd SENDER_GUARD
+SENDER_GUARD                            equ 1       ; 1: protect each send on a 68030 (see cartridge_guard)
+    endif                                           ; 0: no protection, in any mode
+
 
 ; Detect the hardware of the computer we are running on
 ; This code checks for the cookie-jar and reads the _MCH cookie to determine the hardware
@@ -107,24 +114,88 @@ get_tos_version:
 ; Falcon every other GEMDRIVE Fopen and Fcreate reached the RP twice, and
 ; reads came back from the wrong place. Clear it, as TOS's own clrcache does.
 ; The drivers call it after a read into memory too, where code may have just
-; arrived, as TOS's floppy driver clears its caches after every Rwabs read. The
+; arrived, as TOS's floppy driver clears its caches after every Rwabs read.
+; It empties the data cache as well, which may answer a read of the cartridge
+; from an old copy: main.s calls it before each look at the sentinel. The
 ; machine is detect_hw's; before it has run, and on every other machine,
 ; nothing is done. A 68000 has no CACR, and is told by _longframe before any
 ; variable is read: the setup menu, in main.s, sends before any driver has
 ; written the machine, and reading the wrong place put a Mega STE into four
 ; bombs. Keeps every register.
-clear_icache_after_copy:
+clear_caches:
+clear_icache_after_copy:                ; its name when it cleared only that one
     tst.w $59e.w                        ; _longframe: 0 on a 68000
     beq.s .clear_icache_done
     cmp.l #COOKIE_JAR_TT, HARDWARE_TYPE_ADDR
     bcs.s .clear_icache_done
     move.l d7, -(sp)
     dc.w $4e7a, $7002                   ; movec cacr, d7
-    or.w #$0008, d7                     ; CI: clear the instruction cache
+    or.w #$0808, d7                     ; CD and CI: clear the data and instruction caches
     dc.w $4e7b, $7002                   ; movec d7, cacr
     move.l (sp)+, d7
 .clear_icache_done:
     rts
+
+    ifne SENDER_GUARD
+; On a 68030, what a send reads must come from the cartridge, each read once and
+; at its own address. TOS 4.04 marks the cartridge "cache inhibit" in the MMU's
+; table. With the mark cleared, a real Falcon loses bit 0 of every address, even
+; with the data cache off, and no command arrives. This does what the mark does,
+; for one send and without the MMU's table: it loads TT0, which makes the data
+; reads below 16 MB uncached, runs the rest of the sender, and puts TT0 back. The
+; data cache is emptied before, because TT0 does not stop it answering from a
+; copy it has, and after.
+; From md-devops, where a Falcon with the mark cleared and the data cache off
+; passed every test with it. Not proven with the data cache on: that test hung
+; the Falcon, and it is not known whether the sender or TOS hung.
+; The first instruction of each sender. Supervisor mode only. It changes d7 and
+; a0, and no interrupt is masked: a handler sees the data below 16 MB uncached.
+; The _CPU cookie decides, not _MCH: a Falcon can have a 68060, which has no TT0.
+cartridge_guard:
+    bsr.s cpu_type
+    cmp.w #30, d7
+    bne.s guard_done
+    move.l (sp)+, a0                    ; The rest of the sender
+    subq.l #4, sp
+    dc.w $f017, $0a00                   ; pmove tt0, (sp)
+    move.l #$00008614, -(sp)            ; $00xxxxxx, data, reads, cache inhibit
+    dc.w $f017, $0800                   ; pmove (sp), tt0
+    addq.l #4, sp
+    bsr.s empty_data_cache
+    jsr (a0)
+    dc.w $f017, $0800                   ; pmove (sp), tt0: the caller's
+    addq.l #4, sp
+empty_data_cache:                       ; Falls in here. A 68030 only
+    dc.w $4e7a, $7002                   ; movec cacr, d7
+    or.w #$0800, d7                     ; CD: clear the data cache
+    dc.w $4e7b, $7002                   ; movec d7, cacr
+guard_done:
+    tst.w d0                            ; The senders promise Z set exactly when d0 is 0
+    rts
+
+; The _CPU cookie in d7, or 0 when there is none. Changes a0.
+cpu_type:
+    moveq #0, d7
+    tst.w $59e.w                        ; _longframe: 0 on a 68000
+    beq.s .cpu_done
+    move.l _sysbase.w, a0
+    cmp.w #$0106, 2(a0)                 ; No jar before TOS 1.06 (see detect_hw)
+    blo.s .cpu_done
+    move.l _p_cookies.w, d7
+    beq.s .cpu_done
+    move.l d7, a0
+.cpu_cookie:
+    move.l (a0)+, d7
+    beq.s .cpu_done
+    cmp.l #'_CPU', d7
+    beq.s .cpu_found
+    addq.l #4, a0
+    bra.s .cpu_cookie
+.cpu_found:
+    move.l (a0), d7
+.cpu_done:
+    rts
+    endif
 
 ; Send an sync command to the Sidecart
 ; Wait until the command sets a response in the memory with a random number used as a token
@@ -136,6 +207,9 @@ clear_icache_after_copy:
 ; d0: error code, 0 if no error
 ; d1-d7 are modified. a0-a3 modified.
 send_sync_command_to_sidecart:
+    ifne SENDER_GUARD
+    bsr cartridge_guard
+    endif
     ; The random token is used to synchronize with the sidecart
     move.l RANDOM_TOKEN_SEED_ADDR, d2
 
@@ -304,10 +378,13 @@ _end_sync_code_in_stack:
 ; a4: address of the buffer to write in the sidecart
 ; Output registers:
 ; d0: error code, 0 if no error
-; d7: 16 bit checksum of the data written from address from a4 to a4 + d6
+; d7: 16 bit checksum of the data written from address from a4 to a4 + d6, except on a 68030
 ; a4: next address in the computer memory to retrieve
 ; d1-d6 are modified. a0-a3 modified.
 send_sync_write_command_to_sidecart:
+    ifne SENDER_GUARD
+    bsr cartridge_guard
+    endif
     ; The random token is used to synchronize with the sidecart
     move.l RANDOM_TOKEN_SEED_ADDR, d2
 

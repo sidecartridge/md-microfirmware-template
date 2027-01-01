@@ -1017,6 +1017,10 @@ How the exchange works, and what each side may assume:
 - **The RP answers first**, from its main loop, which drains the command ring on every pass without waiting. Measured on an ST: about 2 ms per command with a 4-byte payload, 3 ms with a 1 KB payload.
 - **A Mega STE's cache must be off while the ST talks to the cartridge**; its speed does not matter. `main.s` handles the setup menu. User firmware wraps each send in `megaste_cache_off` / `megaste_cache_back`.
 - **A 68030 (TT, Falcon) needs its instruction cache cleared** after code is copied into RAM and run. The senders do it when they copy their wait loop.
+- **The 68030 must not cache the cartridge.** TOS 4.04 marks it "cache inhibit" in the MMU's table; with the mark cleared, a real Falcon loses bit 0 of every address and no command arrives. So each sender runs inside `cartridge_guard`, which on a 68030 only (by the `_CPU` cookie) loads TT0 to make data reads below 16 MB uncached, empties the data cache, and puts TT0 back after the answer. Proven in md-devops on a real Falcon with the mark cleared and the data cache off; not proven with the data cache on, where the test hung and the cause is not known. Your own reads of the cartridge, outside a send, are not covered: call `clear_caches` before reading something the RP may have changed.
+  - **In supervisor mode**: supported. Code started from the cartridge is in it.
+  - **In user mode**: a bus error on every machine, an ST included. Put `SENDER_GUARD equ 0` before the include; the module's commands then have no protection on a 68030.
+  - **In an interrupt**: supported, unless it interrupts another send, as both would use one token. That was so before, too.
 
 - **The cartridge window is read-only from the ST.** Writes to `$FA0000`-`$FAFFFF` are silently lost on the bus. The ST changes what the RP holds by sending a command, such as `CMD_SET_SHARED_VAR` below.
 
@@ -1024,7 +1028,7 @@ If the user firmware hooks a trap (GEMDOS, BIOS, XBIOS) to stay resident, md-dri
 
 - **Push nothing on the caller's stack before knowing the call is yours.** TOS 1.04 starts GEM on a 132-byte stack and calls GEMDOS from it with about 110 bytes to spare; decide from `d0` (and `a0` for a user-mode caller) and run the calls you take on a stack of your own.
 - **Find the arguments where the caller left them.** From supervisor mode they are on `sp` (plus 2 when `_longframe` is set, on a 68010 or later); from user mode they are at `usp` as it is, since the format word goes on the supervisor stack only.
-- **Code reached from a trap's `rte` runs in the caller's mode.** In user mode the first 2 KB of memory is a bus error: no system variables there, and no sender that copies its wait loop (it reads `_dskbufp` at `$4C6`).
+- **Code reached from a trap's `rte` runs in the caller's mode.** In user mode the first 2 KB of memory is a bus error: no system variables there, and no sender without `SENDER_GUARD equ 0` (it reads `_longframe` at `$59E`) or that copies its wait loop (it reads `_dskbufp` at `$4C6`).
 - **Give the caller its registers back as TOS does**: every one but `d0` to a supervisor-mode caller, all but `a0` to a user-mode one. Programs count on it.
 
 `$FF00` (`CMD_SET_SHARED_VAR`, `CHANDLER_SET_SHARED_VAR` on the RP) is answered by the RP's chandler itself: "set shared variable d3 to d4". `main.s` uses it at every boot, through `detect_hw` and `get_tos_version`, to publish the machine (`_MCH` cookie, 0 for an ST) in shared variable 0 and the TOS version in variable 1.

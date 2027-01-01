@@ -4,7 +4,14 @@
 
 ### Before you update an app built from v1.3.x
 
-- **`main.s` has about 240 bytes left** of its 2 KB (it had about 440),
+- **Sending a command from user mode now crashes, on every machine**, a
+  plain ST included: the senders read a system variable to know the
+  processor, a bus error in user mode. Code that runs from `main.s` or
+  `userfw.s` is in supervisor mode and needs nothing. A module that sends
+  from user mode puts `SENDER_GUARD equ 0` before
+  `include "inc/sidecart_functions.s"`, and does without the 68030
+  protection below.
+- **`main.s` has about 130 bytes left** of its 2 KB (it had about 440),
   and the assembly now stops when it goes past them. If you added code
   there, `DRAW_TT_HIGH equ 0` gives back about 120: the menu is then
   unreadable on a TT's large mono monitor.
@@ -44,6 +51,17 @@
   the internal speaker is off while the menu is shown. The code is shared
   with the Booster and based on Neil Rackett's work. Tested on an emulated
   TT and Falcon, not on real ones yet.
+- **Commands arrive from a Falcon that caches the cartridge.** TOS 4.04
+  marks the cartridge "cache inhibit" for the 68030. With that mark
+  cleared, bit 0 of every address is lost and no command arrives. Each
+  send now makes the cartridge uncached for itself, on a 68030 only, and
+  the setup menu empties the data cache before it looks for the RP's
+  orders. The cure comes from md-devops, where it passed every test on a
+  real Falcon with the mark cleared and the data cache off, started from
+  the cartridge and from GEM. It is not proven with the mark cleared and
+  the data cache on: that test hung the Falcon, and whether the sender or
+  TOS hung is not known. This template's copy has run in the emulator
+  only, which does not lose the bit. A 68040 or a 68060 is not covered.
 - **The firmware runs in an emulated Atari**, with EmuMD by Neil Rackett
   and its fork of Hatari. `tools/dev/emu_tests.py` builds it and tests the
   setup menu, the settings and both ways out of the menu on an ST, an STE,

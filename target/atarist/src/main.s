@@ -209,6 +209,7 @@ megaste_hand_back	macro
 					endm
 
 check_commands		macro
+					bsr clear_caches			; A 68030 may have an old copy of the sentinel
 					move.l CMD_MAGIC_SENTINEL_ADDR, d6	; Store in the D6 register the remote command value
 					cmp.l #CMD_TERMINAL, d6		; Check if the command is a terminal command
 					bne.s .\@check_reset
