@@ -2,7 +2,9 @@
 
 ; constants
 _p_cookies                              equ $5a0    ; pointer to the system Cookie-Jar
+    ifnd _sysbase                                   ; a module may have its own
 _sysbase                                equ $4f2    ; pointer to the TOS header; its version is at 2
+    endif
 
 COOKIE_JAR_MEGASTE                      equ $00010010 ; Mega STE computer
 COOKIE_JAR_TT                           equ $00020000 ; TT; the Falcon is $00030000: both a 68030
