@@ -1,5 +1,5 @@
-# Version from file
-VERSION := $(shell cat version.txt)
+# Version from the last commit, which is what gets tagged
+VERSION := $(shell git show HEAD:version.txt)
 
 # The app settings' layout version a release must carry: ACONFIG_VERSION_NUMBER
 # in rp/src/include/aconfig.h. Stored settings of another version are ignored
