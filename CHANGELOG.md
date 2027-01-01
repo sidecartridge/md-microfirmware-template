@@ -39,6 +39,12 @@
 - **Leaving the setup menu puts `_conterm` back.** The menu sets its bit 3,
   the shift keys' state with every key, and GEM and the user firmware
   started with it still set.
+- **An ST with TOS 1.04 or older no longer crashes at a reset over an old
+  cookie jar.** Those versions have no jar and keep its pointer through a
+  reset, so the cartridge could follow one an earlier program left, or take
+  the ST for a Mega STE. `detect_hw` and `megaste_take` now look for the jar
+  on TOS 1.06 or newer only. User firmware that includes
+  `sidecart_functions.s` gets this when it is rebuilt.
 - `MAX_PROTOCOL_PAYLOAD_SIZE` is in parentheses: the payload buffer was
   4,160 bytes instead of 2,112.
 - The ROM3 capture ring has its own section at the start of RAM, so its

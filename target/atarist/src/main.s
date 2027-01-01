@@ -209,8 +209,12 @@ pre_auto:
 
 ; The word the caller pushed takes a flag and the Mega STE's speed and cache
 ; register, and the cache is turned off; the speed stays. Nothing has written
-; the machine type into the shared variables yet, so the cookie says.
+; the machine type into the shared variables yet, so the cookie says. Only from
+; TOS 1.06 up, as in detect_hw: a Mega STE's is 2.05 or newer.
 megaste_take:
+	move.l _sysbase.w, a0
+	cmp.w #$0106, 2(a0)
+	blo.s .megaste_take_done
 	move.l _p_cookies.w, d0
 	beq.s .megaste_take_done
 	move.l d0, a0

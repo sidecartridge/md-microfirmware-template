@@ -2,6 +2,7 @@
 
 ; constants
 _p_cookies                              equ $5a0    ; pointer to the system Cookie-Jar
+_sysbase                                equ $4f2    ; pointer to the TOS header; its version is at 2
 
 COOKIE_JAR_MEGASTE                      equ $00010010 ; Mega STE computer
 COOKIE_JAR_TT                           equ $00020000 ; TT; the Falcon is $00030000: both a 68030
@@ -31,6 +32,11 @@ COMMAND_SYNC_USE_DSKBUF                 equ 0       ; Use different disk buffers
 ; Outputs:
 ;   d0.l contains the hardware type as stored in the shared variable SHARED_VARIABLE_HARDWARE_TYPE
 detect_hw:
+	; TOS has a cookie jar from 1.06 up. An older one does not clear the pointer:
+	; after a reset it can be a program's, to memory that holds anything now.
+	move.l _sysbase.w,a0
+	cmp.w #$0106,2(a0)
+	blo.s _old_hardware
 	move.l _p_cookies.w,d0      ; Check the cookie-jar to know what type of machine we are running on
 	beq _old_hardware           ; No cookie-jar, so it's a TOS <= 1.04
 	movea.l d0,a0               ; Get the address of the cookie-jar
