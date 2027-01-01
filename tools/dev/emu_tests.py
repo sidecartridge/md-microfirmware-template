@@ -13,20 +13,33 @@ How a run is judged, without trusting its log:
 - the picture: every pixel of a screenshot against the framebuffer the
   cartridge serves, both taken from the running emulator;
 - a halted CPU: TOS's frame counter must go on after every step;
-- settings: what the emulated flash holds after a power cycle.
+- settings: what the emulated flash holds after a power cycle;
+- the way out: the screen mode, _conterm, a TT's speaker and the Mega STE's
+  speed, when TOS gets the machine back, against when it gave it.
 What only a person can judge (GEM's desktop, the user firmware's text) is
 listed at the end as LOOK, with the screenshot's path. Exit status 1 when a
 check fails.
 """
 import functools
 import os
+import re
 import sys
 import time
 
-from emu import MACHINES, find_picture, main, read_png
+from emu import FALCON_MODES, MACHINES, Stopped, find_picture, main, read_png
 
-# Not the TT or the Falcon: the setup menu does not support them yet.
-DEFAULT_MACHINES = ["st", "st-512k", "st-mono", "ste", "megaste"]
+# The screen modes the setup menu draws in, or changes and puts back.
+for name, base, monitor, mode in (
+        ("tt-mono", "tt", "mono", None),               # 1280x960
+        ("falcon-rgb", "falcon", "rgb", 0x012A),       # 640x400 in 16 colours
+        ("falcon-true-colour", "falcon", "vga", 0x0114),
+        ("falcon-st-high", "falcon", "vga", 0x0098),
+        ("falcon-mono", "falcon", "mono", None)):
+    MACHINES[name] = MACHINES[base][:4] + (MACHINES[base][4] + ["--monitor", monitor],)
+    if mode:
+        FALCON_MODES[name] = mode
+DEFAULT_MACHINES = ["st", "st-512k", "st-mono", "ste", "megaste", "tt", "tt-mono", "falcon",
+                    "falcon-rgb", "falcon-true-colour", "falcon-st-high", "falcon-mono"]
 
 # The cartridge window (target/atarist/src/inc/sidecart_layout.s).
 SENTINEL = 0xFA2000
@@ -163,6 +176,57 @@ def check_menu(emulator, report, machine, name, timeout):
     return data
 
 
+STATE = {  # what the menu changes: where it is, its size, and on which machines
+    "the resolution": (0x44C, 1, ""),
+    "_conterm": (CONTERM, 1, ""),
+    "the Mega STE's speed and cache": (0xFF8E21, 1, "megaste"),
+    "the Falcon's line width": (0xFF820E, 4, "falcon"),
+    "the Falcon's shifter": (0xFF8266, 2, "falcon"),
+    "the Falcon's horizontal timing": (0xFF8282, 14, "falcon"),
+    "the Falcon's vertical timing": (0xFF82A2, 12, "falcon"),
+    "the Falcon's video control": (0xFF82C0, 4, "falcon")}
+SPEAKER_OFF = 0x40  # the YM's port A, on a TT
+
+
+def port_a(emulator, mark, timeout=20):
+    """The YM's port A, which "info ym" printed in the log after mark."""
+    end = time.time() + timeout
+    while time.time() < end:
+        with open(os.path.join(emulator.work, "hatari.log"), errors="replace") as handle:
+            found = re.search(r"^%s$.*?^Reg \$0E : \$([0-9A-F]{2})" % mark, handle.read(),
+                              re.M | re.S)
+        if found:
+            return int(found.group(1), 16)
+        time.sleep(0.1)
+    raise Stopped("no YM registers in the log")
+
+
+def state_when(emulator, machine, code, name):
+    """Asks for the machine's state the next time the CPU gets to code. Call
+    what it returns for the state, and the address on top of the stack."""
+    files = {what: (os.path.join(emulator.work, "%s-%x.bin" % (name, address)), address, size)
+             for what, (address, size, only) in STATE.items() if machine.startswith(only)}
+    stack = os.path.join(emulator.work, name + "-stack.bin")
+    emulator.debug_when(code, ["echo MARK_%s\\n" % name, "info ym"] + [
+        "savebin %s $%x %d" % found for found in files.values()] + ["savebin %s a7 4" % stack])
+
+    def read(path, size, timeout):
+        with open(emulator.result(path, size, timeout), "rb") as handle:
+            return handle.read()
+
+    def state(timeout):
+        top = int.from_bytes(read(stack, 4, timeout), "big")
+        found = {what: read(path, size, 20).hex() for what, (path, _, size) in files.items()}
+        found["the speaker's bit"] = port_a(emulator, "MARK_" + name) & SPEAKER_OFF
+        return found, top
+    return state
+
+
+def state_at_start(emulator, machine):
+    """The state the cartridge finds after the next reset."""
+    return state_when(emulator, machine, emulator.long(0xFA0008), "start")
+
+
 def typed(emulator, report, text, name):
     """Types a command. Its letters must appear, Enter must change the screen
     again, and the ST must show the result. What it says is for a person."""
@@ -213,18 +277,23 @@ def test_menu(emulator, report, machine, boot):
     clean = settled(emulator, None)
     emulator.type("abc")
     report.add(settled(emulator, clean) is not None, "letters typed before the reset are shown")
+    start = state_at_start(emulator, machine)
     emulator.send("hatari-shortcut warmreset")
     end = time.time() + boot
     while emulator.peek(FRAMEBUFFER, 8000) != clean and time.time() < end:
         time.sleep(1)
     report.add(emulator.peek(FRAMEBUFFER, 8000) == clean, "the reset drops them")
     check_menu(emulator, report, machine, "warm-reset", boot)
-    leave(emulator, report, "e", "gem", CMD_BOOT_GEM)
+    leave(emulator, report, machine, "e", "gem", CMD_BOOT_GEM, start)
 
 
 def test_firmware(emulator, report, machine, boot):
     check_menu(emulator, report, machine, "menu", boot)
-    leave(emulator, report, "f", "firmware", CMD_START)
+    start = state_at_start(emulator, machine)
+    emulator.send("hatari-shortcut coldreset")
+    time.sleep(2)
+    check_menu(emulator, report, machine, "again", boot)
+    leave(emulator, report, machine, "f", "firmware", CMD_START, start)
 
 
 def test_startup(emulator, report, machine, boot):
@@ -275,22 +344,34 @@ def test_cookies(case, emulator, report, machine, boot):
                "the old jar was still there after the reset", "or this proves nothing")
 
 
-def leave(emulator, report, key, name, sentinel):
+def leave(emulator, report, machine, key, name, sentinel, start):
     """Leaves the menu with key. What comes next is for a person to judge."""
+    before, tos = start(20)
+    if machine.startswith("tt"):
+        emulator.send("hatari-debug echo MARK_menu\\n")
+        emulator.send("hatari-debug info ym")
+        report.add(port_a(emulator, "MARK_menu") & SPEAKER_OFF,
+                   "the TT's speaker is off in the menu")
+    left = state_when(emulator, machine, tos, "left")
     emulator.type(key + "\n")
     time.sleep(1)
     got = emulator.long(SENTINEL)
     report.add(got == sentinel, "%r: the cartridge tells the ST" % key, "sentinel %d" % got)
     first = emulator.screenshot(name + "-first")
-    time.sleep(20)
+    if machine.startswith(("tt", "falcon")):
+        time.sleep(20)  # TOS 3 and 4 wait for the hard disk, until a key
+        emulator.type(" ")
+    # A TT then looks for SCSI drives.
+    time.sleep(100 if machine.startswith("tt") else 20)
     shot = emulator.screenshot(name)
     gone = find_picture(read_png(shot), framebuffer_rows(
         emulator.peek(FRAMEBUFFER, 8000))) is None
     report.add(gone, "%r: the menu is gone" % key)
     report.add(emulator.alive(), "%r: the ST is running" % key)
-    conterm = emulator.peek(CONTERM, 1)[0]
-    report.add(not conterm & 8, "%r: the menu's _conterm bit is off again" % key,
-               "$%02x" % conterm)
+    after, _ = left(60)
+    for what, value in before.items():
+        report.add(after[what] == value, "%r: TOS gets back %s" % (key, what),
+                   "%s, was %s" % (after[what], value))
     report.look += [first, shot]
 
 

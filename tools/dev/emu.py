@@ -60,12 +60,14 @@ MACHINES = {
     "tt": ("TOS v3.06 (1991)(Atari Corp)(UK)(TT).img", "tt",
            0x00020000, 0x0306, SLOW + ["--addr24", "off"]),
     "falcon": ("TOS v4.04 (19xx)(Atari Corp)(Falcon).img", "falcon",
-               0x00030000, 0x0404, SLOW),
+               0x00030000, 0x0404, SLOW + ["--monitor", "vga", "--dsp", "dummy"]),
     # EmuTOS: one image for them all, which says 2.06 on each.
     "st-emutos": ("etos512us-1.4.img", "st", 0x00000000, 0x0206, []),
     "ste-emutos": ("etos512us-1.4.img", "ste", 0x00010000, 0x0206, []),
     "megaste-emutos": ("etos512us-1.4.img", "megaste", 0x00010010, 0x0206, SLOW),
 }
+# The video mode (XBIOS VsetMode) a Falcon starts in: its NVRAM has it.
+FALCON_MODES = {"falcon": 0x001A}  # VGA, 640x480 in 16 colours
 
 FRCLOCK = 0x466   # TOS: frames since power-on
 
@@ -369,6 +371,15 @@ class Stopped(Exception):
     """The emulated ST, or Hatari, no longer answers."""
 
 
+def falcon_nvram(mode):
+    """A Falcon's 50 bytes of NVRAM: English, and the video mode."""
+    data = bytearray(50)
+    data[8:17] = bytes((17, 46, 32, 1, 255, 0, mode >> 8, mode & 0xFF, 135))
+    total = sum(data[:48]) & 0xFF
+    data[48], data[49] = ~total & 0xFF, total
+    return bytes(data)
+
+
 class Emulator:
     """One run: its own HOME, card, flash and command fifo in work."""
 
@@ -377,11 +388,14 @@ class Emulator:
         shutil.rmtree(work, ignore_errors=True)
         os.makedirs(os.path.join(work, "home"))
         os.makedirs(os.path.join(work, "sd"))
+        if machine in FALCON_MODES:
+            with open(os.path.join(work, "home", "hatari.nvram"), "wb") as handle:
+                handle.write(falcon_nvram(FALCON_MODES[machine]))
         self.work = work
         self.flash = os.path.join(work, "flash.bin")
         self.fifo = os.path.join(work, "cmd.fifo")
         self.window = os.path.join(work, "window.bin")
-        self.peeks = 0
+        self.peeks = self.breakpoints = 0
         command = [
             sys.executable, MDFW, "run", PLUGIN, "--headless",
             "--frames", "100000000",
@@ -459,7 +473,8 @@ class Emulator:
         raise Stopped("the firmware's window cannot be read")
 
     def poke(self, address, data):
-        """Writes the ST's RAM, as a debugger would, and makes sure of it."""
+        """Writes the ST's RAM, as a debugger would, and makes sure of it. Not for
+        an address that the ST's code changes at once: reading it back fails."""
         path = os.path.join(self.work, "poke.bin")
         with open(path, "wb") as handle:
             handle.write(data)
@@ -473,15 +488,27 @@ class Emulator:
         path = os.path.join(self.work, "when-%x.bin" % code)
         if os.path.exists(path):
             os.remove(path)
-        with open(path + ".ini", "w") as handle:
-            handle.write("savebin %s $%x %d\n" % (path, address, size))
-        self.send("hatari-debug breakpoint pc = $%x :once :trace :file %s.ini" % (code, path))
+        self.debug_when(code, ["savebin %s $%x %d" % (path, address, size)])
         return path
+
+    def debug_when(self, code, commands):
+        """Gives the debugger commands the next time the CPU gets to code. What
+        they print goes to hatari.log."""
+        self.breakpoints += 1
+        path = os.path.join(self.work, "when%d.ini" % self.breakpoints)
+        with open(path, "w") as handle:
+            handle.write("\n".join(commands) + "\n")
+        # A cartridge's address has flags in its top byte, and a 68030 keeps them.
+        self.send("hatari-debug breakpoint pc & $ffffff = $%x :once :trace :file %s"
+                  % (code & 0xFFFFFF, path))
 
     def long(self, address):
         return int.from_bytes(self.peek(address, 4), "big")
 
     def screenshot(self, name):
+        """A PNG of the screen. In fast forward Hatari skips frames, so it can
+        always show the same one of two that alternate. To see every frame, send
+        "hatari-option --fast-forward off" and "hatari-option --frameskips 0"."""
         path = os.path.join(self.work, name + ".png")
         if os.path.exists(path):
             os.remove(path)

@@ -30,7 +30,8 @@ python3 tools/dev/emu_tests.py run --machine ste --test menu
 
 The cartridge image comes from `rp/src/include/target_firmware.h`: after a change in
 `target/atarist`, build that first. Look at the pictures listed as LOOK at the end: GEM and the
-user firmware are for a person to judge. The results are in `logs/emu/`.
+user firmware are for a person to judge. The results are in `logs/emu/`. Every test on every
+machine takes long: `--machine` and `--test` pick some.
 
 - `emu.py` is the part any app shares: the machines, the build and the checks.
 - `emu_tests.py` is this app's tests. Replace them with your own.
