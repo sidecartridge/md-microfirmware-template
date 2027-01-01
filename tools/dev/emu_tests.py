@@ -33,13 +33,15 @@ for name, base, monitor, mode in (
         ("tt-mono", "tt", "mono", None),               # 1280x960
         ("falcon-rgb", "falcon", "rgb", 0x012A),       # 640x400 in 16 colours
         ("falcon-true-colour", "falcon", "vga", 0x0114),
+        ("falcon-st-medium", "falcon", "vga", 0x0199),
         ("falcon-st-high", "falcon", "vga", 0x0098),
         ("falcon-mono", "falcon", "mono", None)):
     MACHINES[name] = MACHINES[base][:4] + (MACHINES[base][4] + ["--monitor", monitor],)
     if mode:
         FALCON_MODES[name] = mode
 DEFAULT_MACHINES = ["st", "st-512k", "st-mono", "ste", "megaste", "tt", "tt-mono", "falcon",
-                    "falcon-rgb", "falcon-true-colour", "falcon-st-high", "falcon-mono"]
+                    "falcon-rgb", "falcon-true-colour", "falcon-st-medium", "falcon-st-high",
+                    "falcon-mono"]
 
 # The cartridge window (target/atarist/src/inc/sidecart_layout.s).
 SENTINEL = 0xFA2000
@@ -50,6 +52,7 @@ WIDTH, HEIGHT = 320, 200
 SYSBASE = 0x4F2   # TOS: its header's address; the version is the word at 2
 COOKIES = 0x5A0   # the cookie jar's address; TOS has one from 1.06 up
 OLD = 0x12345     # an odd address, as an earlier program could leave
+SHIFTER = 0xFF8260       # an ST's resolution
 MEGASTE_SPEED = 0xFF8E21  # bit 0 the cache, bit 1 16 MHz
 CONTERM = 0x484   # TOS: bit 3, the shift keys' state with every key; off by default
 
@@ -320,6 +323,45 @@ def test_startup(emulator, report, machine, boot):
         check_menu(emulator, report, machine, reset, boot)
 
 
+def test_st_medium(emulator, report, machine, boot):
+    """The menu starts in ST medium: it must draw in ST low and put medium back.
+    TOS always starts an ST in low, so the mode is set when the cartridge's
+    first code runs."""
+    if MACHINES[machine][3] >= 0x0300 or "mono" in machine:
+        print("  not for a TT, a Falcon or a mono monitor: nothing to test")
+        return
+    check_menu(emulator, report, machine, "menu", boot)
+    start = state_at_start(emulator, machine, ["w b $%x 1" % SHIFTER, "w b $44c 1"])
+    emulator.send("hatari-shortcut coldreset")
+    time.sleep(2)
+    check_menu(emulator, report, machine, "from-medium", boot)
+    report.add(emulator.peek(SHIFTER, 1)[0] & 3 == 0, "the menu is in ST low")
+    before, tos = start(20)
+    report.add(before["the resolution"] == "01", "it started in ST medium",
+               "or this proves nothing")
+    shifter = emulator.peek_when(tos, SHIFTER, 1)
+    after = state_when(emulator, machine, tos, "left")
+    emulator.type("e\n")
+    with open(emulator.result(shifter, 1, 60), "rb") as handle:
+        report.add(handle.read()[0] & 3 == 1, "TOS gets back ST medium, in the shifter")
+    report.add(after(60)[0] == before, "TOS gets back the rest", str(after(60)[0]))
+
+
+def test_reset(emulator, report, machine, boot):
+    """[X] resets the ST. EmuMD stops the firmware there, as it has no Booster,
+    so this ends at the ST's reset: the TT's speaker must be back by then."""
+    check_menu(emulator, report, machine, "menu", boot)
+    start = state_at_start(emulator, machine)
+    emulator.send("hatari-shortcut coldreset")
+    time.sleep(2)
+    check_menu(emulator, report, machine, "again", boot)
+    before, _ = start(20)
+    after = state_when(emulator, machine, emulator.long(4), "reset")
+    emulator.type("x\n")
+    report.add(after(60)[0]["the speaker's bit"] == before["the speaker's bit"],
+               "'x': the ST resets, with the speaker's bit as it was")
+
+
 def test_megaste_cache(emulator, report, machine, boot):
     """At 16 MHz with the cache on, as many Mega STEs are used: the menu must
     turn the cache off, keep the speed, and give both back. Hatari clears them at
@@ -400,7 +442,8 @@ def leave(emulator, report, machine, key, name, sentinel, start):
 
 
 TESTS = {"menu": test_menu, "firmware": test_firmware,
-         "startup": test_startup, "megaste-cache": test_megaste_cache}
+         "startup": test_startup, "megaste-cache": test_megaste_cache,
+         "st-medium": test_st_medium, "reset": test_reset}
 TESTS.update(("cookies-" + case, functools.partial(test_cookies, case)) for case in OLD_JARS)
 
 

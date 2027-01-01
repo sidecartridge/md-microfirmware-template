@@ -194,6 +194,12 @@ def check(port, ini_text):
 
 def build(port, ini_text, jobs):
     need_emumd()
+    image = os.path.join(REPO, "rp", "src", "include", "target_firmware.h")
+    for folder, _, files in os.walk(os.path.join(REPO, "target", "atarist", "src")):
+        for name in files:
+            if os.path.getmtime(os.path.join(folder, name)) > os.path.getmtime(image):
+                print("WARNING: %s is newer than the cartridge image: build target/atarist, "
+                      "or the old image is tested" % name)
     return subprocess.run([sys.executable, MDFW, "build", "-f", prepare(port, ini_text),
                            "-j", str(jobs)], cwd=WORK).returncode
 
