@@ -50,6 +50,7 @@ WIDTH, HEIGHT = 320, 200
 SYSBASE = 0x4F2   # TOS: its header's address; the version is the word at 2
 COOKIES = 0x5A0   # the cookie jar's address; TOS has one from 1.06 up
 OLD = 0x12345     # an odd address, as an earlier program could leave
+MEGASTE_SPEED = 0xFF8E21  # bit 0 the cache, bit 1 16 MHz
 CONTERM = 0x484   # TOS: bit 3, the shift keys' state with every key; off by default
 
 # (file, old, new, times): addresses in types as wide as this computer's.
@@ -179,7 +180,7 @@ def check_menu(emulator, report, machine, name, timeout):
 STATE = {  # what the menu changes: where it is, its size, and on which machines
     "the resolution": (0x44C, 1, ""),
     "_conterm": (CONTERM, 1, ""),
-    "the Mega STE's speed and cache": (0xFF8E21, 1, "megaste"),
+    "the Mega STE's speed and cache": (MEGASTE_SPEED, 1, "megaste"),
     "the Falcon's line width": (0xFF820E, 4, "falcon"),
     "the Falcon's shifter": (0xFF8266, 2, "falcon"),
     "the Falcon's horizontal timing": (0xFF8282, 14, "falcon"),
@@ -201,13 +202,14 @@ def port_a(emulator, mark, timeout=20):
     raise Stopped("no YM registers in the log")
 
 
-def state_when(emulator, machine, code, name):
-    """Asks for the machine's state the next time the CPU gets to code. Call
-    what it returns for the state, and the address on top of the stack."""
+def state_when(emulator, machine, code, name, first=()):
+    """Asks for the machine's state the next time the CPU gets to code, after the
+    debugger commands in first. Call what it returns for the state, and the
+    address on top of the stack."""
     files = {what: (os.path.join(emulator.work, "%s-%x.bin" % (name, address)), address, size)
              for what, (address, size, only) in STATE.items() if machine.startswith(only)}
     stack = os.path.join(emulator.work, name + "-stack.bin")
-    emulator.debug_when(code, ["echo MARK_%s\\n" % name, "info ym"] + [
+    emulator.debug_when(code, list(first) + ["echo MARK_%s\\n" % name, "info ym"] + [
         "savebin %s $%x %d" % found for found in files.values()] + ["savebin %s a7 4" % stack])
 
     def read(path, size, timeout):
@@ -222,9 +224,9 @@ def state_when(emulator, machine, code, name):
     return state
 
 
-def state_at_start(emulator, machine):
+def state_at_start(emulator, machine, first=()):
     """The state the cartridge finds after the next reset."""
-    return state_when(emulator, machine, emulator.long(0xFA0008), "start")
+    return state_when(emulator, machine, emulator.long(0xFA0008), "start", first)
 
 
 def typed(emulator, report, text, name):
@@ -318,6 +320,28 @@ def test_startup(emulator, report, machine, boot):
         check_menu(emulator, report, machine, reset, boot)
 
 
+def test_megaste_cache(emulator, report, machine, boot):
+    """At 16 MHz with the cache on, as many Mega STEs are used: the menu must
+    turn the cache off, keep the speed, and give both back. Hatari clears them at
+    a reset, so they are set when the cartridge's first code runs."""
+    if not machine.startswith("megaste"):
+        print("  only a Mega STE has the cache: nothing to test")
+        return
+    check_menu(emulator, report, machine, "menu", boot)
+    for key, name, sentinel in (("f", "firmware", CMD_START), ("e", "gem", CMD_BOOT_GEM)):
+        start = state_at_start(emulator, machine, ["w b $%x 3" % MEGASTE_SPEED])
+        emulator.send("hatari-shortcut coldreset")
+        time.sleep(2)
+        check_menu(emulator, report, machine, name + "-menu", boot)
+        speed = emulator.peek(MEGASTE_SPEED, 1)[0]
+        report.add(speed & 3 == 2, "%r: 16 MHz without the cache in the menu" % key,
+                   "$%02x" % speed)
+        report.add(start(20)[0]["the Mega STE's speed and cache"] == "03",
+                   "%r: they were on at the start" % key, "or this proves nothing")
+        typed(emulator, report, "h", name + "-help")
+        leave(emulator, report, machine, key, name, sentinel, start)
+
+
 OLD_JARS = {  # what an earlier program left: where COOKIES points, and what is there
     "no-mch": (0x50000, b"_CPU" + bytes(12)),
     "megaste": (0x50000, b"_MCH\0\1\0\x10" + bytes(8)),
@@ -376,7 +400,7 @@ def leave(emulator, report, machine, key, name, sentinel, start):
 
 
 TESTS = {"menu": test_menu, "firmware": test_firmware,
-         "startup": test_startup}
+         "startup": test_startup, "megaste-cache": test_megaste_cache}
 TESTS.update(("cookies-" + case, functools.partial(test_cookies, case)) for case in OLD_JARS)
 
 
