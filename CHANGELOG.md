@@ -8,16 +8,22 @@
   and the assembly now stops when it goes past them. If you added code
   there, `DRAW_TT_HIGH equ 0` gives back about 120: the menu is then
   unreadable on a TT's large mono monitor.
+- **Your own dispatch to the user firmware goes in `leave_to_userfw`**,
+  after `bsr leave_terminal`, and no longer in `rom_function`; the same
+  for the way to GEM, `leave_to_gem` and not `boot_gem`. Without
+  `leave_terminal` the user firmware starts in the menu's resolution, with
+  its `_conterm`, and a TT's speaker stays off.
 - **The setup menu's loop in `main.s` keeps a4, a5, a6 and d7's high
   word** from its start until `leave_terminal`. Code you added there must
   keep them too.
 - **A terminal command no longer gets the keys typed while it runs**, so
   one that waits for a key through `term_loop()` waits for ever.
-- **The user firmware starts with `_conterm` and the resolution as TOS had
-  them.** If it reads the shift keys with `Bconin`, set bit 3 of `_conterm`
-  itself.
+- **The user firmware starts with `_conterm` as TOS had it**, and not with
+  the menu's bit 3 set. If it reads the shift keys with `Bconin`, it must
+  set that bit itself.
 - **`make tag` needs `RELEASE_ACONFIG_VERSION` in the `Makefile`** to be
-  your app's settings version, if that is not 1.
+  your app's settings version, if that is not 1. Commit it: the release
+  workflow checks it too.
 
 ### Changed
 
@@ -49,7 +55,7 @@
 - **An HTTPS build accepts certificates signed with SHA-384**, as P-384
   CAs sign them; before, the handshake with such a server failed. It also
   offers the SHA-384 cipher suites now, AES-256 first. HTTP builds do not
-  change.
+  change. Not tested on a Pico W yet.
 - `.clang-tidy` lets `module_camelBack` function names through, and two
   checks that do not suit this C code are off.
 

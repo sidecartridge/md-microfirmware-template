@@ -1,9 +1,11 @@
 #include "include/aconfig.h"
 
 // We don't have any variables because this is the placeholder app
-// Never remove an entry from this table. A stored setting with no entry here is
-// not loaded, and the next save loses it, also for a user who goes back to an
-// older version. To retire a setting, leave its entry and stop reading it.
+// Never remove an entry from this table, and add new ones only at the end. A
+// stored setting with no entry here is not loaded, and the next save loses it.
+// A version built from v1.3.x or older reads only as many stored entries as it
+// has defaults, so a user who goes back to it loses those moved past them. To
+// retire a setting, leave its entry here and stop reading it.
 static SettingsConfigEntry defaultEntries[] = {
     {ACONFIG_PARAM_FOLDER, SETTINGS_TYPE_STRING, "/test"},
     {ACONFIG_PARAM_MODE, SETTINGS_TYPE_INT, "255"},  // 255: Menu mode
