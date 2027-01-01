@@ -10,7 +10,9 @@
 ; Set by the harness, in front of this file: STTEST_OVERSIZE 1 also sends an
 ; oversize frame (T5), STTEST_LONG 1 also runs the long burst (T6), and on a
 ; Mega STE STTEST_MSTE sets the speed and cache for the run (bit 1 16 MHz,
-; bit 0 the cache; -1 leaves them as they are).
+; bit 0 the cache; -1 leaves them as they are). On a 68030 STTEST_NOMARK 1 clears
+; TOS's "cache inhibit" mark of the cartridge for the run (T7), and SENDER_GUARD 0
+; sends without the senders' protection, as a control: nothing may arrive then.
 
     include inc/sidecart_layout.s
     include inc/sidecart_macros.s
@@ -60,13 +62,35 @@ sttest:
     clr.w -(sp)                         ; the run's setting, kept by megaste_cache_off
     megaste_cache_off (sp)
     REPORT $7F10
-    bsr find_mch                        ; d3 = _MCH cookie, 0 when there is none
+    move.l #'_MCH', d1
+    bsr find_cookie
     move.l _sysbase.w, a0
     moveq #0, d4
     move.w 2(a0), d4                    ; TOS version
     moveq #0, d5
     move.w _longframe.w, d5
     REPORT $7F00
+
+    ifne STTEST_NOMARK
+; T7: the cartridge without its "cache inhibit" mark, and the data cache off. Never
+; with it on: the mark covers the hardware registers too, and a Falcon hung. TOS
+; builds its table again at the reset that ends the run.
+    bsr page_mark
+    move.l a0, d4
+    moveq #0, d5
+    REPORT $7F11                        ; the descriptor before, and its address
+    bsr page_mark
+    move.l a0, d0
+    beq.s .no_mark
+    dc.w $4e7a, $0002                   ; movec cacr, d0
+    and.l #$FFFFCEFF, d0                ; the data cache off
+    or.w #$0800, d0                     ; and emptied
+    dc.w $4e7b, $0002                   ; movec d0, cacr
+    and.l #$FFFFFFBF, d3
+    move.l d3, (a0)
+    dc.w $f000, $2400                   ; pflusha
+.no_mark:
+    endif
 
 ; T1: the flags each sender returns with, straight after the call
     move.w #$7F01, d0
@@ -194,6 +218,13 @@ sttest:
     REPORT $7F0E
     endif
 
+    ifne STTEST_NOMARK
+    bsr page_mark                       ; still clear after every test
+    move.l a0, d4
+    moveq #0, d5
+    REPORT $7F12
+    endif
+
 ; Done. Give the RP time to log, then reboot the ST as main.s does.
     move.l #$600D, d3
     moveq #0, d4
@@ -213,23 +244,53 @@ sttest:
     move.l $4.w, a0
     jmp (a0)
 
-; d3 = the _MCH cookie's value, or 0
-find_mch:
+; d3 = the value of the cookie whose name is in d1, or 0. Changes d0 and a0.
+find_cookie:
     moveq #0, d3
     move.l _p_cookies.w, d0
-    beq.s .find_mch_done
+    beq.s .find_cookie_done
     move.l d0, a0
-.find_mch_next:
+.find_cookie_next:
     move.l (a0)+, d0
-    beq.s .find_mch_done
-    cmp.l #'_MCH', d0
-    beq.s .find_mch_found
+    beq.s .find_cookie_done
+    cmp.l d1, d0
+    beq.s .find_cookie_found
     addq.w #4, a0
-    bra.s .find_mch_next
-.find_mch_found:
+    bra.s .find_cookie_next
+.find_cookie_found:
     move.l (a0), d3
-.find_mch_done:
+.find_cookie_done:
     rts
+
+    ifne STTEST_NOMARK
+; The MMU's descriptor for the cartridge in d3, and its address in a0; both 0 when
+; this is not a 68030, its MMU is off or that is no page descriptor. Bit 6 is the mark.
+page_mark:
+    move.l #'_CPU', d1
+    bsr find_cookie
+    cmp.l #30, d3
+    bne.s .page_mark_none
+    subq.l #4, sp
+    move.l sp, a0
+    dc.w $f010, $4200                   ; pmove tc, (a0)
+    move.l (sp)+, d0
+    bpl.s .page_mark_none               ; the MMU is off
+    lea $FBFF00, a1
+    suba.l a0, a0
+    dc.w $f011, $9f15                   ; ptestr #5, (a1), #7, a0
+    move.l a0, d0
+    beq.s .page_mark_none
+    move.l (a0), d3
+    moveq #3, d0
+    and.w d3, d0
+    subq.w #1, d0
+    beq.s .page_mark_done
+.page_mark_none:
+    moveq #0, d3
+    suba.l a0, a0
+.page_mark_done:
+    rts
+    endif
 
 ; d3 = bit n set when register n differs between the snapshot at 4(sp)
 ; (after) and the one at 52(sp) (before). Order: d1-d7, a0-a4.

@@ -17,6 +17,8 @@ RP; flash the real one afterwards (`tools/dev/flash.sh debug`).
     python3 tools/dev/st_harness.py --label before  # name the report
     python3 tools/dev/st_harness.py --connect-race  # the ST's boot commands during the RP's Wi-Fi connect
     python3 tools/dev/st_harness.py --mste 16c      # a Mega STE at 16 MHz with the cache for the run
+    python3 tools/dev/st_harness.py --no-mark       # a Falcon whose 68030 may cache the cartridge (T7)
+    python3 tools/dev/st_harness.py --no-mark --no-guard   # its control: no command may arrive
 
 The tests: T0 what the cartridge hands over (the return address into TOS, the
 machine), T1 the flags each sender returns with, T2 the registers each send
@@ -24,8 +26,9 @@ changes, T3 100 small commands, T4 10 commands of 1 KB, T5 an oversize frame
 and then an ordinary command, T6 a long burst of 1 KB commands. On a Mega STE
 T0 also reports the speed and cache at the handover, which must be the user's
 setting; --mste sets them for the run (8, 16 or 16c), as the user would, and
-the ST's closing reboot keeps whatever the reset leaves. Exits 0 when
-every check passes. Writes tools/dev/logs/st-harness-<label>-<time>.json.
+the ST's closing reboot keeps whatever the reset leaves. T7 (--no-mark) clears
+TOS's "cache inhibit" mark of the cartridge on a 68030 and turns the data cache
+off, and every other test runs so. Exits 0 when every check passes. Writes tools/dev/logs/st-harness-<label>-<time>.json.
 """
 
 import argparse
@@ -91,7 +94,7 @@ def mste_setting(reg):
     return f"{'16' if reg & 2 else '8'} MHz, cache {'on' if reg & 1 else 'off'}"
 
 
-def build(oversize, long_burst=False, mste=-1):
+def build(oversize, long_burst=False, mste=-1, no_mark=False, no_guard=False):
     print("build: temporary tree with sttest.s as userfw.s")
     if os.path.exists(TREE):
         shutil.rmtree(TREE)
@@ -108,7 +111,9 @@ def build(oversize, long_burst=False, mste=-1):
     with open(os.path.join(TREE, "target", "atarist", "src", "userfw.s"), "w") as f:
         f.write(f"STTEST_OVERSIZE equ {1 if oversize else 0}\n"
                 f"STTEST_LONG equ {1 if long_burst else 0}\n"
-                f"STTEST_MSTE equ {mste}\n" + src)
+                f"STTEST_MSTE equ {mste}\n"
+                f"STTEST_NOMARK equ {1 if no_mark else 0}\n"
+                f"SENDER_GUARD equ {0 if no_guard else 1}\n" + src)
     at = os.path.join(TREE, "target", "atarist")
     env = dict(os.environ, STCMD_NO_TTY="1")
     rc, out = run("./build.sh", at, "release", cwd=at, env=env)
@@ -261,14 +266,22 @@ def main():
                          "(after a run): start the tests at once")
     ap.add_argument("--mste", choices=sorted(MSTE_SETTINGS),
                     help="on a Mega STE, the speed and cache for the run (with the build)")
+    ap.add_argument("--no-mark", action="store_true",
+                    help="on a 68030, without TOS's \"cache inhibit\" mark of the cartridge, "
+                         "the data cache off (T7)")
+    ap.add_argument("--no-guard", action="store_true",
+                    help="the senders without their 68030 protection, the control for --no-mark")
     ap.add_argument("--label", default="run")
     ap.add_argument("--connect-race", action="store_true",
                     help="reboot the ST and the RP together, so the ST's boot "
                          "commands land during the RP's Wi-Fi connect")
     args = ap.parse_args()
+    if args.no_guard and not args.no_mark:
+        ap.error("--no-guard is the control for --no-mark: give both")
 
     if not args.no_build:
-        build(args.oversize, args.long, MSTE_SETTINGS.get(args.mste, -1))
+        build(args.oversize, args.long, MSTE_SETTINGS.get(args.mste, -1), args.no_mark,
+              args.no_guard)
     elf = elf_path()
 
     if not args.no_flash:
@@ -298,7 +311,7 @@ def main():
     run(sys.executable, os.path.join(DEV, "swd.py"), "key", "\n")
     time.sleep(1.0)
     write_sentinel(sent, CMD_NOP)      # so the ST's closing reboot lands in the menu
-    done = cur.wait(r"Command ID: 32639\.", 240)
+    done = cur.wait(r"Command ID: 32639\.", 30 if args.no_guard else 240)
     elapsed = time.time() - t0
     text = cur.new()
     rep = parse_reports(text)
@@ -341,6 +354,19 @@ def main():
                 check(f"the run's Mega STE setting is --mste {args.mste}",
                       run_reg is not None and run_reg & 3 == want,
                       mste_setting(run_reg) if run_reg is not None else "no report")
+    if args.no_mark:
+        before = val(0x7F11, 0)
+        check("T7 a 68030 had the cartridge marked \"cache inhibit\"", before and before & 0x40,
+              f"descriptor 0x{before:08x} at 0x{val(0x7F11, 1, 0):x}" if before else "no mark found")
+        if args.no_guard:
+            later = sorted(hex(c) for c in rep if c >= 0x7F00 and c not in (0x7F10, 0x7F00, 0x7F11))
+            check("T7 the control: without the mark and the guard no command arrives", not later,
+                  f"arrived: {later or 'none'}")
+            print("  the ST goes on trying for some minutes; `swd.py ring` shows its headers as $ABCC")
+            return 1 if any(not c["ok"] for c in checks) else 0
+        after = val(0x7F12, 0)
+        check("T7 the mark stayed cleared to the end", after and not after & 0x40,
+              f"descriptor 0x{after:08x}" if after is not None else "no report")
     for cid, name in ((0x7F02, "send_sync"), (0x7F04, "send_write_sync")):
         d0, sr = val(cid, 0), val(cid, 1, 0)
         z = sr >> 2 & 1

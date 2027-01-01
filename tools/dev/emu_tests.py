@@ -39,6 +39,10 @@ for name, base, monitor, mode in (
     MACHINES[name] = MACHINES[base][:4] + (MACHINES[base][4] + ["--monitor", monitor],)
     if mode:
         FALCON_MODES[name] = mode
+# With the MMU, which has TT0. Slower: for the guard test.
+for name in ("tt", "falcon"):
+    MACHINES[name + "-mmu"] = MACHINES[name][:4] + (MACHINES[name][4] + ["--mmu", "on"],)
+FALCON_MODES["falcon-mmu"] = FALCON_MODES["falcon"]
 DEFAULT_MACHINES = ["st", "st-512k", "st-mono", "ste", "megaste", "tt", "tt-mono", "falcon",
                     "falcon-rgb", "falcon-true-colour", "falcon-st-medium", "falcon-st-high",
                     "falcon-mono"]
@@ -411,6 +415,56 @@ def test_cookies(case, emulator, report, machine, boot):
                "the old jar was still there after the reset", "or this proves nothing")
 
 
+# cartridge_guard, from the TT0 it loads to its jsr: what runs the send.
+GUARD = bytes.fromhex("2f3c00008614" "f0170800" "588f")
+JSR_A0 = bytes.fromhex("4e90")
+
+
+def test_guard(emulator, report, machine, boot):
+    """Each send turns the caching of the cartridge off on a 68030, and only
+    there: no other processor has TT0. The emulator does not lose bit 0 as a
+    Falcon can, so this shows that the guard runs and what it leaves, no more."""
+    if machine.startswith(("tt", "falcon")) and not machine.endswith("-mmu"):
+        print("  TT0 needs the MMU: use %s-mmu" % machine.split("-")[0])
+        return
+    check_menu(emulator, report, machine, "menu", boot)
+    ram = emulator.peek(0, 0x400000)
+    at = ram.find(GUARD)
+    if not report.add(at > 0 and ram.find(GUARD, at + 1) < 0, "the menu's copy of the guard is found",
+                      "$%x" % at):
+        return
+    send = at + ram[at:at + 64].index(JSR_A0)
+    cookies = emulator.long(COOKIES) if MACHINES[machine][3] >= 0x0106 else 0
+    cpu = ram.find(b"_CPU", cookies, cookies + 256) + 4 if cookies else 0
+
+    def caller_tt0(key):
+        """TT0 as the guard keeps it while key is sent, or None: no guard. The
+        registers during the send go to hatari.log."""
+        before = settled(emulator, None)
+        path = os.path.join(emulator.work, "tt0-%s.bin" % key)
+        emulator.debug_when(send, ["r", "savebin %s a7 4" % path])
+        emulator.type(key)
+        report.add(settled(emulator, before) is not None, "%r arrives" % key)
+        if not os.path.exists(path):
+            return None
+        with open(path, "rb") as handle:
+            return handle.read()
+
+    if not machine.startswith(("tt", "falcon")):
+        report.add(caller_tt0("a") is None, "no 68030: the guard does nothing")
+        return
+    first, second = caller_tt0("a"), caller_tt0("b")
+    report.add(first is not None and second is not None, "a 68030: the guard runs the send")
+    with open(os.path.join(emulator.work, "hatari.log"), errors="replace") as handle:
+        during = re.findall(r"^TT0: ([0-9A-F]{8})", handle.read(), re.M)
+    report.add(during == ["00008614"] * 2, "TT0 is the guard's during a send", ", ".join(during))
+    report.add(first == second and first not in (bytes(4), GUARD[2:6]),
+               "TT0 is the caller's again after a send",
+               "%s, %s" % (first and first.hex(), second and second.hex()))
+    emulator.poke(cpu, (60).to_bytes(4, "big"))
+    report.add(caller_tt0("c") is None, "_CPU says 68060: the guard does nothing")
+
+
 def leave(emulator, report, machine, key, name, sentinel, start):
     """Leaves the menu with key. What comes next is for a person to judge."""
     before, tos = start(20)
@@ -444,7 +498,7 @@ def leave(emulator, report, machine, key, name, sentinel, start):
 
 TESTS = {"menu": test_menu, "firmware": test_firmware,
          "startup": test_startup, "megaste-cache": test_megaste_cache,
-         "st-medium": test_st_medium, "reset": test_reset}
+         "st-medium": test_st_medium, "reset": test_reset, "guard": test_guard}
 TESTS.update(("cookies-" + case, functools.partial(test_cookies, case)) for case in OLD_JARS)
 
 

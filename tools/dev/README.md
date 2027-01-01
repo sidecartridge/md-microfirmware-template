@@ -33,6 +33,10 @@ The cartridge image comes from `rp/src/include/target_firmware.h`: after a chang
 user firmware are for a person to judge. The results are in `logs/emu/`. Every test on every
 machine takes long: `--machine` and `--test` pick some.
 
+`--machine falcon-mmu --machine tt-mmu --test guard` checks the senders' 68030 protection, which
+needs the MMU emulated. The emulator never loses the bit that a real Falcon can: `st_harness.py
+--no-mark` tests that.
+
 - `emu.py` is the part any app shares: the machines, the build and the checks.
 - `emu_tests.py` is this app's tests. Replace them with your own.
 
@@ -278,6 +282,10 @@ python3 tools/dev/download_harness.py                        # real downloads, c
   - T3 and T4: 100 small commands and 10 of 1 KB, none failed.
   - T5 (`--oversize`): an oversize frame, then a command that must still be answered.
   - T6 (`--long`): a burst of 3,000 commands of 1 KB, about 7 s.
+  - T7 (`--no-mark`): on a Falcon, the run without TOS's "cache inhibit" mark of the cartridge
+    and with the data cache off, which loses bit 0 of every address unless the senders protect
+    themselves. `--no-guard` with it is the control: no command may arrive. Never run it with the
+    data cache on: a Falcon hung. Only a real Falcon loses the bit.
 
   On a Mega STE `--mste 8|16|16c` sets the speed and cache for the run, as a user would (the
   test program turns the cache off around its sends, as any user firmware must, and puts the
