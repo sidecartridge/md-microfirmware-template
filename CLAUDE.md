@@ -234,9 +234,9 @@ included:
   flash (debug build: 571,984 → 694,328 bytes; the template itself calls no download, so its
   release image leaves it out), and TLS sessions on the heap, about 40 KB at the peak. A TLS
   handshake took core 0's stack to 3,376 bytes (Cloudflare's elliptic-curve one; 2,000-2,400 for
-  RSA servers), measured in v1.3.0, before the
-  SHA-384 cipher suites, like the heap's peak below), too close to 4 KB, so an HTTPS build gives core 0 `SCRATCH_X` as well: 8 KB, the
-  guard at its bottom (`__core0_stack_takes_scratch_x` in `memmap_rp.ld`). The debug build's heap,
+  RSA servers), too close to 4 KB, so an HTTPS build gives core 0 `SCRATCH_X` as well: 8 KB, the
+  guard at its bottom (`__core0_stack_takes_scratch_x` in `memmap_rp.ld`). These peaks are
+  v1.3.0's, before the SHA-384 cipher suites. The debug build's heap,
   61.0 KB, peaked at 49.0 KB (9.1 KB at rest). lwIP's pbuf pool peaked at 25 of 32, with no
   failed allocation; with 24, a 1 MB HTTPS download ran it out twice, because the TLS layer
   decrypts into pool pbufs and `download.c` holds the body until the card has taken it.
