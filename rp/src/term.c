@@ -43,8 +43,11 @@ static uint32_t protocolOverwriteCount = 0;
 // and its waits call term_loop() again so the ST keeps being answered. A key
 // that arrives meanwhile is dropped instead of running inside the command:
 // a launch typed during a launch started a second flash write under the
-// first. Anything else waits for the command to end. Counted for SWD.
-// term_setBusy() does the same for long work outside a command.
+// first. Anything else waits for the command to end, unless a key takes its
+// place: there is one slot. Counted for SWD.
+static bool termCommandRunning = false;
+// term_setBusy() does the same for long work outside a command. Its own flag:
+// the end of a command must not clear it, nor it a command's.
 static bool termBusy = false;
 uint32_t termKeysDropped = 0;
 
@@ -573,7 +576,7 @@ void __not_in_flash_func(term_loop)() {
   bool protocolReady = false;
   uint32_t overwriteCountSnapshot = 0;
 
-  if (protocolBufferReady && termBusy) {
+  if (protocolBufferReady && (termCommandRunning || termBusy)) {
     if (protocolBuffers[protocolReadIndex].command_id ==
         APP_TERMINAL_KEYSTROKE) {
       protocolBufferReady = false;
@@ -634,7 +637,7 @@ void __not_in_flash_func(term_loop)() {
 #endif
 
     // Handle the command
-    termBusy = true;
+    termCommandRunning = true;
     switch (snapshot->command_id) {
       case APP_TERMINAL_START: {
         display_termStart(DISPLAY_TILES_WIDTH, DISPLAY_TILES_HEIGHT);
@@ -676,7 +679,7 @@ void __not_in_flash_func(term_loop)() {
         DPRINTF("Unknown command\n");
         break;
     }
-    termBusy = false;
+    termCommandRunning = false;
     // Random-token publish is owned by chandler_loop; nothing more to do here.
     (void)randomToken;
   }
