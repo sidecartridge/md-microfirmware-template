@@ -34,6 +34,9 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
 
+    - name: Check that the code only reads Booster's global settings
+      run: python3 tools/check_global_settings.py
+
     - name: Install the build tools
       run: |
           sudo DEBIAN_FRONTEND=noninteractive apt update

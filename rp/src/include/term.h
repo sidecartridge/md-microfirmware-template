@@ -99,7 +99,8 @@ void term_init(void);
  * draws the menu again.
  *
  * @param handler Called with each key, or NULL to give the keys back. The key
- * that answered is ignored for as long as it is held down.
+ * that answered is ignored for as long as it is held down, but a handler set by
+ * another one gets its repeats: two questions in a row need different keys.
  */
 void term_setKeyHandler(void (*handler)(char key));
 

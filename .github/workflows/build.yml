@@ -32,6 +32,9 @@ jobs:
       with:
         python-version: "3.10"
 
+    - name: Check that the code only reads Booster's global settings
+      run: python3 tools/check_global_settings.py
+
     - name: Install the build tools
       run: |
           sudo DEBIAN_FRONTEND=noninteractive apt update

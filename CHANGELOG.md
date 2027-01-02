@@ -83,6 +83,9 @@
 - **SELECT held down while switching on goes straight to Booster**, before
   the clock, the settings or anything else. With the button up it takes
   about 50 microseconds. Not tested on a device yet.
+- **GitHub's builds stop if the code could change Booster's global
+  settings**, which an app only reads (`tools/check_global_settings.py`).
+  The factory reset is the one exception.
 - **`[X]` asks before it leaves for Booster**, in a window over the menu:
   `Y` leaves, `N` or `Esc` goes back to the menu, and no other key does
   anything. An app can ask its own questions the same way:
