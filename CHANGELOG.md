@@ -61,19 +61,18 @@
   on an ST in medium resolution. It switches to ST low where it must, and
   puts the resolution back before GEM or the user firmware starts. On a TT
   the internal speaker is off while the menu is shown. The code is shared
-  with the Booster and based on Neil Rackett's work. Tested on an emulated
-  TT and Falcon, not on real ones yet.
+  with the Booster and based on Neil Rackett's work. Tested on a
+  real Falcon and on an emulated TT.
 - **Commands arrive from a Falcon that caches the cartridge.** TOS 4.04
   marks the cartridge "cache inhibit" for the 68030. With that mark
   cleared, bit 0 of every address is lost and no command arrives. Each
   send now makes the cartridge uncached for itself, on a 68030 only, and
   the setup menu empties the data cache before it looks for the RP's
-  orders. The cure comes from md-devops, where it passed every test on a
-  real Falcon with the mark cleared and the data cache off, started from
-  the cartridge and from GEM. It is not proven with the mark cleared and
-  the data cache on: that test hung the Falcon, and whether the sender or
-  TOS hung is not known. This template's copy has run in the emulator
-  only, which does not lose the bit. A 68040 or a 68060 is not covered.
+  orders. The cure comes from md-devops. On a real Falcon with the mark
+  cleared and the data cache off, every command arrives with it and none
+  without it. It is not proven with the mark cleared and the data cache
+  on: that test hung the Falcon in md-devops, and whether the sender or
+  TOS hung is not known. A 68040 or a 68060 is not covered.
 - **The firmware runs in an emulated Atari**, with EmuMD by Neil Rackett
   and its fork of Hatari. `tools/dev/emu_tests.py` builds it and tests the
   setup menu, the settings and both ways out of the menu on an ST, an STE,
