@@ -29,6 +29,12 @@
 - **The setup menu's loop in `main.s` keeps a4, a5, a6 and d7's high
   word** from its start until `leave_terminal`. Code you added there must
   keep them too.
+- **SELECT held down while switching on must go straight to Booster**, in
+  every app: it is the way out of one that hangs or cannot read its
+  settings. The first lines of `main()` do it, with
+  `select_heldAtStart()`. If you keep your own `main.c`, add them, before
+  anything else. Don't call `select_configure()` there: `emul_start()`
+  calls it later, and the SDK panics on the second call.
 - **A terminal command no longer gets the keys typed while it runs**, so
   one that waits for a key through `term_loop()` waits for ever.
 - **The user firmware starts with `_conterm` as TOS had it**, and not with
@@ -74,6 +80,9 @@
   a Mega STE, a TT and a Falcon. EmuMD is the submodule `emu/emumd`, which
   the firmware's build does not fetch. `tools/dev/README.md` has the setup.
   An app that uses it keeps the credit in `README.md`.
+- **SELECT held down while switching on goes straight to Booster**, before
+  the clock, the settings or anything else. With the button up it takes
+  about 50 microseconds. Not tested on a device yet.
 - **`[X]` asks before it leaves for Booster**, in a window over the menu:
   `Y` leaves, `N` or `Esc` goes back to the menu, and no other key does
   anything. An app can ask its own questions the same way:

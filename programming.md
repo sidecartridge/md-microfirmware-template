@@ -660,10 +660,11 @@ As described in the section about networking, do not try to access the micro SD 
 
 This module is responsible for handling the SELECT button on the device. 
 
-The SELECT can have two different functions:
+The SELECT can have three different functions:
 
 - Short SELECT: Push and release. The template restarts the RP, which brings the app back to its configuration menu.
 - Long SELECT: Push and hold for ten (10) seconds (`SELECT_LONG_RESET`). This is a factory reset: `reset_deviceAndEraseFlash()` erases the global settings and the device restarts into the Booster app, which then clears the settings of every app.
+- SELECT held while switching on: straight to the Booster app, before anything else runs. It is the way out of an app that hangs or cannot read its settings. Let go when Booster appears. The first lines of `main()` do it, with `select_heldAtStart()`. Never call `select_configure()` there: `emul_start()` calls it later, and the SDK panics when it is called twice.
 
 `select_poll()` runs the button's state machine and never blocks. It debounces over 30 ms and calls the long-press callback as soon as the button has been held for `SELECT_LONG_RESET`; otherwise it calls the short-press callback on release. Call it from the main loop and from every long wait, next to `chandler_loop()`. A GPIO edge interrupt set up by `select_configure()` records a press that started and ended while nothing could poll, and the next call handles it.
 
