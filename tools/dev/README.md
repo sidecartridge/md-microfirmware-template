@@ -272,9 +272,9 @@ python3 tools/dev/download_harness.py                        # real downloads, c
   `postmortem`. `--build` also builds both types and checks their flags and symbols, `--flash`
   flashes the debug build first, and `--reset` restarts the RP at the end.
 - `st_harness.py` tests the command path from the ST's side. It copies the tree to
-  `builds/sttree`, puts `sttest.s` in place of `userfw.s`, builds and flashes that debug firmware,
-  resets the ST through the sentinel so it runs the new cartridge code, and starts the tests with
-  `[F]irmware`. The ST reports each result as a `$7Fxx` command, which the setup terminal logs:
+  `builds/sttree`, puts `sttest.s` in place of `userfw.s`, builds and flashes that release firmware,
+  resets the ST through the sentinel so it runs the new cartridge code, and starts the tests as
+  `[F]irmware` does. The ST leaves each result in the shared variables, which the probe reads:
   - T0: the return address into TOS the cartridge hands over, the machine and TOS, and on a
     Mega STE its speed and cache at the handover, which must be the user's setting.
   - T1: `d0 = 0` with Z set after each sender.
@@ -296,8 +296,8 @@ python3 tools/dev/download_harness.py                        # real downloads, c
 
   `--connect-race` instead resets the ST and the RP together, and times the ST's boot commands
   against the RP's Wi-Fi connect. `--no-build --no-flash --no-reboot` runs the tests again at once
-  on an ST still in the setup menu from a run: with `download_harness.py --url ... --no-wait` just
-  before, the command path is tested while a download runs. The test firmware stays on the RP, so flash the real one
+  on an ST still in the setup menu from a run: with `--debug` in both runs and `download_harness.py
+  --url ... --no-wait` just before, the command path is tested while a download runs. The test firmware stays on the RP, so flash the real one
   afterwards. The working tree is never touched.
 - `download_harness.py` downloads the files Booster downloads, on the device, and checks each by
   MD5. The expected hashes are read at run time: F1 is `upgrade.bin` against `upgrade.md5`, F2 a
