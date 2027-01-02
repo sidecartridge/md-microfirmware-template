@@ -48,6 +48,9 @@
 #define TERM_BOOL_INPUT_BUFF 8
 
 #define TERM_ESC_CHAR 0x1B  // Escape character
+
+// A held key repeats after about 300 ms on the ST, and then faster.
+#define TERM_KEY_REPEAT_MS 500
 #define TERM_POS_X 0x20     // Position X
 #define TERM_POS_Y 0x20     // Position Y
 
@@ -92,11 +95,20 @@ void term_init(void);
  * @brief Gives every key to a handler instead of the command line.
  *
  * For a question that must be answered before anything else. Esc arrives as
- * TERM_ESC_CHAR.
+ * TERM_ESC_CHAR. The main loop takes the handler away when the ST resets, and
+ * draws the menu again.
  *
- * @param handler Called with each key, or NULL to give the keys back.
+ * @param handler Called with each key, or NULL to give the keys back. The key
+ * that answered is ignored for as long as it is held down.
  */
 void term_setKeyHandler(void (*handler)(char key));
+
+/**
+ * @brief Takes the key handler away, if there is one.
+ *
+ * @return true if a handler was set: its question is still on the screen.
+ */
+bool term_cancelKeyHandler(void);
 
 /**
  * @brief Prints a string to the terminal with VT52 escape sequence processing.

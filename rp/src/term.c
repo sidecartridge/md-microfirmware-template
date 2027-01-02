@@ -54,8 +54,33 @@ uint32_t termKeysDropped = 0;
 void term_setBusy(bool busy) { termBusy = busy; }
 
 static void (*termKeyHandler)(char key) = NULL;
+// The last key a handler took, and until when its repeats are ignored: held
+// down, the key that answers a question would go on into the command line.
+static char termTakenKey = 0;
+static absolute_time_t termTakenUntil;
 
 void term_setKeyHandler(void (*handler)(char key)) { termKeyHandler = handler; }
+
+bool term_cancelKeyHandler(void) {
+  bool wasSet = termKeyHandler != NULL;
+  termKeyHandler = NULL;
+  termTakenKey = 0;
+  return wasSet;
+}
+
+// Whether the key was for a handler, or repeats the one that answered it.
+static bool termTakeKey(char key) {
+  if (termKeyHandler != NULL) {
+    termKeyHandler(key);
+  } else if (termTakenKey == 0 || key != termTakenKey ||
+             time_reached(termTakenUntil)) {
+    termTakenKey = 0;
+    return false;
+  }
+  termTakenKey = key;
+  termTakenUntil = make_timeout_time_ms(TERM_KEY_REPEAT_MS);
+  return true;
+}
 
 #define TERM_NETWORK_INFO_VALUE_SIZE 64
 #define TERM_MENU_LIVE_LINE_MAX 128
@@ -645,8 +670,7 @@ void __not_in_flash_func(term_loop)() {
     switch (snapshot->command_id) {
       case APP_TERMINAL_START: {
         // The ST's setup menu sends this command for Esc.
-        if (termKeyHandler != NULL) {
-          termKeyHandler(TERM_ESC_CHAR);
+        if (termTakeKey(TERM_ESC_CHAR)) {
           break;
         }
         display_termStart(DISPLAY_TILES_WIDTH, DISPLAY_TILES_HEIGHT);
@@ -680,9 +704,7 @@ void __not_in_flash_func(term_loop)() {
           DPRINTF("Keystroke: %d. Shift key: %d, Scan code: %d\n", keystroke,
                   shiftKey, scanCode);
         }
-        if (termKeyHandler != NULL) {
-          termKeyHandler(keystroke);
-        } else {
+        if (!termTakeKey(keystroke)) {
           termInputChar(keystroke);
         }
         break;

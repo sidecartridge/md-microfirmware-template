@@ -84,7 +84,6 @@ static const size_t numCommands = sizeof(commands) / sizeof(commands[0]);
 // Keep active loop or exit
 static bool keepActive = true;
 static bool menuScreenActive = false;
-static bool leaveAsked = false;  // cmdBooster's question is on the screen
 static absolute_time_t menuRefreshTime;
 
 // Polling tick used as the network poll callback so command handling stays
@@ -280,11 +279,9 @@ static void leaveForBooster(void) {
 // "x" repeats when it is held down, and would answer by itself.
 static void leaveAnswer(char key) {
   if (key == 'y' || key == 'Y') {
-    leaveAsked = false;
     term_setKeyHandler(NULL);
     leaveForBooster();
   } else if (key == 'n' || key == 'N' || key == TERM_ESC_CHAR) {
-    leaveAsked = false;
     term_setKeyHandler(NULL);
     menu();
     display_refresh();
@@ -294,7 +291,6 @@ static void leaveAnswer(char key) {
 // Ask before leaving, in a window that takes every key until it is answered.
 void cmdBooster(const char *arg) {
   menuScreenActive = false;  // The menu's refresh would draw over the window
-  leaveAsked = true;
   term_setKeyHandler(leaveAnswer);
   display_termQuestion("Leave for Booster?", "Y: yes.  N or Esc: no.");
 }
@@ -652,10 +648,7 @@ void emul_start() {
       // A new ST session: nothing typed before the reset carries over, an open
       // question included, and the ST gets a freshly drawn menu.
       term_clearInputBuffer();
-      bool redraw = menuScreenActive || leaveAsked;
-      leaveAsked = false;
-      term_setKeyHandler(NULL);
-      if (redraw) {
+      if (term_cancelKeyHandler() || menuScreenActive) {
         menu();
         display_refresh();
       }

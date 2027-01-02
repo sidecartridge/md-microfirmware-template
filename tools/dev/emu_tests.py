@@ -364,30 +364,37 @@ def test_reset(emulator, report, machine, boot):
     check_menu(emulator, report, machine, "again", boot)
     before, _ = start(20)
 
-    def typed(keys):
-        """The framebuffer after the keys: scancodes, or text."""
-        if isinstance(keys, str):
-            emulator.type(keys)
-        else:
-            emulator.send("hatari-event keypress 0x%02x" % keys)
+    def typed(text="", held=None):
+        """The framebuffer after the text, or after a key held until it repeats."""
+        emulator.type(text)
+        if held:
+            emulator.send("hatari-event keydown 0x%02x" % held)
+            emulated_sleep(emulator, 2)
+            emulator.send("hatari-event keyup 0x%02x" % held)
         time.sleep(1.5)
         return emulator.peek(FRAMEBUFFER, 8000)
-    menu = typed("")
+    menu = typed()
     asked = typed("x\n")
     place, _ = framebuffer_shown(emulator, "asked", 20)
-    report.add(asked != menu and place is not None, "'x': the question is on the screen")
+    frame = [framebuffer_rows(asked)[row][40:280] for row in (56, 103)]  # its dotted lines
+    report.add(frame == [b"10" * 119 + b"11", b"10" * 120] and place is not None,
+               "'x': the question is on the screen", "" if place else "see asked.png")
     report.look.append(os.path.join(emulator.work, "asked.png"))
     report.add(typed("\n") == asked and typed("\ne\n") == asked
                and emulator.long(SENTINEL) == 0, "Return and other keys do not answer it")
-    for name, keys in (("Esc", 0x01), ("n", "n")):
-        report.add(typed(keys) == menu and emulator.long(SENTINEL) == 0,
+    for name, text, held in (("Esc, held down", "", 0x01), ("n, held down", "", 0x31),
+                             ("N", "N", None)):
+        report.add(typed(text, held) == menu and emulator.long(SENTINEL) == 0,
                    "%s: the menu is back" % name)
         report.add(typed("x\n") == asked, "'x': it asks again")
     emulator.send("hatari-shortcut warmreset")
     time.sleep(2)
     check_menu(emulator, report, machine, "reset-while-asked", boot)
-    report.add(typed("s\n") != asked and typed("x\n") != menu,
-               "a reset closes the question, and the keys work")
+    end = time.time() + 20
+    while emulator.peek(FRAMEBUFFER, 8000) != menu and time.time() < end:
+        time.sleep(0.5)
+    report.add(typed() == menu, "a reset closes the question, and the menu is back")
+    report.add(typed("x\n") == asked, "'x': it asks again")
     after = state_when(emulator, machine, emulator.long(4), "reset")
     emulator.type("y")
     report.add(after(60)[0]["the speaker's bit"] == before["the speaker's bit"],

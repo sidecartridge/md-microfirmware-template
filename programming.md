@@ -505,7 +505,7 @@ Then, access the global settings using the `gconfig_getContext()` function to ge
   }
 ```
 
-An app never writes, saves or erases the global settings: they belong to the Booster app. It writes only its own, with `aconfig_getContext()`.
+An app never writes, saves or erases the global settings: they belong to the Booster app. It writes only its own, with `aconfig_getContext()`. The one exception is the factory reset, `reset_deviceAndEraseFlash()` in `reset.c`.
 
 ##### network.c
 
