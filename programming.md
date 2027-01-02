@@ -331,6 +331,8 @@ static SettingsConfigEntry defaultEntries[] = {
 
 **`FOLDER` is the app's own folder on the micro SD card. Before the first build of a new app, change it to a name that no other app uses.** The build stops in a repository with another name that still has the template's folder, or `/test`.
 
+If your app already has users, changing the default later does not move their files: who has the old folder stored keeps using it, and a new user, or one who erases the settings, starts with the new one, empty. Choose the name once, before the first release.
+
 With the development UUID (`44444444-4444-4444-8444-444444444444`), `aconfig_init` always uses the default `FOLDER` of this array and ignores the stored one: all the apps in development share that UUID and its settings, so the stored folder may be another app's. With the app's own UUID, the stored folder is used.
 
 The local settings has to be initialized in the `main.c` file of the app once we have already verified that the app uuid key of the app exists and it is correct. The `CURRENT_APP_UUID_KEY` is the uuid of the app that is being executed.
