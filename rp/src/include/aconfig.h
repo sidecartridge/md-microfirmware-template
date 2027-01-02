@@ -16,6 +16,9 @@
 #define ACONFIG_PARAM_FOLDER "FOLDER"
 #define ACONFIG_PARAM_MODE "MODE"
 
+// The UUID of every app in development. They all share one settings sector.
+#define ACONFIG_DEV_UUID "44444444-4444-4444-8444-444444444444"
+
 #define ACONFIG_SUCCESS 0
 #define ACONFIG_INIT_ERROR -1
 #define ACONFIG_MISMATCHED_APP -2
@@ -31,6 +34,8 @@
 enum {
   ACONFIG_BUFFER_SIZE = 4096,
   ACONFIG_MAGIC_NUMBER = 0x1234,
+  // Settings stored with another version are ignored and the defaults load.
+  // make tag checks it against RELEASE_ACONFIG_VERSION in the Makefile.
   ACONFIG_VERSION_NUMBER = 0x0001
 };
 

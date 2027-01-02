@@ -27,7 +27,31 @@ SCREEN_SIZE			equ (-4096)	; Use the memory before the screen memory to store the
 COLS_HIGH			equ 20		; 16 bit columns in the ST
 ROWS_HIGH			equ 200		; 200 rows in the ST
 BYTES_ROW_HIGH		equ 80		; 80 bytes per row in the ST
+ROWS_TT_HIGH		equ 960		; 960 rows in TT high
+BYTES_ROW_TT_HIGH	equ 160		; 160 bytes per row in TT high
+TOP_TT_HIGH			equ (80 * BYTES_ROW_TT_HIGH)	; Lines above the picture in TT high
 PRE_RESET_WAIT		equ $FFFFF
+
+; XBIOS Getrez results. The screen is drawn in ST low or ST high only: any
+; other resolution on a colour monitor is switched to ST low while the screen
+; is shown, and back when the boot continues.
+REZ_ST_LOW			equ 0
+REZ_ST_MEDIUM		equ 1
+REZ_ST_HIGH			equ 2
+REZ_FALCON			equ 3		; A Falcon mode that is not ST compatible (see below)
+REZ_TT_HIGH			equ 6		; Mono monitor: it cannot show ST low
+
+; If 1, draw the screen for a TT's large mono monitor too. 0 saves about 120 bytes
+; and leaves it unreadable there.
+DRAW_TT_HIGH		equ 1
+
+; A TT's internal speaker is switched off while the screen is shown, and put
+; back as TOS had it when the boot continues. Setting bit 6 of the YM's I/O
+; port A switches it off; TOS leaves the bit clear, with the speaker on.
+; Only on a TT: other machines use that bit for something else.
+MCH_TT				equ 2		; _MCH cookie high word on a TT
+YM_PORT_A			equ 14		; YM register: I/O port A
+YM_TT_SPEAKER_OFF	equ $40		; Port A bit 6: set, the TT's internal speaker is off
 
 ; If 1, the display will not use the framebuffer and will write directly to the
 ; display memory. This is useful to reduce the memory usage in the rp2040
@@ -82,6 +106,61 @@ get_screen_base		macro
 					addq.l #2,sp
 					endm
 
+; XBIOS Setscreen, resolution only: both screen addresses stay as they are.
+; \1 is the resolution, \2 the Falcon mode, read only when \1 is 3.
+set_rez				macro
+					move.w \2,-(sp)			; Falcon mode
+					move.w \1,-(sp)			; Resolution
+					move.l #-1,-(sp)		; Physical screen unchanged
+					move.l #-1,-(sp)		; Logical screen unchanged
+					move.w #5,-(sp)			; XBIOS Setscreen
+					trap #14
+					lea 14(sp),sp
+					endm
+
+; XBIOS VsetMode(-1), Falcon only
+; Return the current video mode in D0
+get_falcon_mode		macro
+					move.w #-1,-(sp)
+					move.w #88,-(sp)
+					trap #14
+					addq.l #4,sp
+					endm
+
+; XBIOS Giaccess, read
+; Return YM register \1 in D0
+read_ym				macro
+					move.w \1,-(sp)			; Register number, bit 7 clear: read
+					clr.w -(sp)				; Data, unused for a read
+					move.w #28,-(sp)
+					trap #14
+					addq.l #6,sp
+					endm
+
+; XBIOS Offgibit and Ongibit: AND or OR YM port A with \1, interrupts masked
+port_a_and			macro
+					move.w \1,-(sp)
+					move.w #29,-(sp)
+					trap #14
+					addq.l #4,sp
+					endm
+
+port_a_or			macro
+					move.w \1,-(sp)
+					move.w #30,-(sp)
+					trap #14
+					addq.l #4,sp
+					endm
+
+; Switch a TT's speaker back on if TOS had it on. Leaves d7's two words swapped.
+speaker_restore		macro
+					swap d7
+					btst #6, d7
+					bne.s .\@done				; TOS had it off, or this is not a TT
+					port_a_and #~YM_TT_SPEAKER_OFF&$FF
+.\@done:
+					endm
+
 ; Check the left or right shift key. If pressed, exit.
 check_shift_keys	macro
 					move.w #-1, -(sp)			; Read all key status
@@ -121,7 +200,6 @@ check_keys			macro
 					endm
 
 ; The Mega STE's setting as megaste_take found it, and its word off the stack.
-; This runs from the copy in RAM: nothing PC-relative outside it.
 megaste_hand_back	macro
 					tst.b (sp)
 					beq.s .\@megaste_none
@@ -131,6 +209,7 @@ megaste_hand_back	macro
 					endm
 
 check_commands		macro
+					bsr clear_caches			; A 68030 may have an old copy of the sentinel
 					move.l CMD_MAGIC_SENTINEL_ADDR, d6	; Store in the D6 register the remote command value
 					cmp.l #CMD_TERMINAL, d6		; Check if the command is a terminal command
 					bne.s .\@check_reset
@@ -193,7 +272,9 @@ pre_auto:
 	lea SCREEN_SIZE(a2), a2		; Move to the work area just after the screen memory
 	move.l a2, a3				; Save the relocation destination address in A3
 	; Copy the code out of the ROM to avoid unstable behavior
-    move.l #end_rom_code - start_rom_code, d6
+    ; In longs, rounded up: a size that is not a whole number of longs would
+    ; leave its last word behind.
+    move.l #end_rom_code - start_rom_code + 3, d6
     lea start_rom_code, a1    ; a1 points to the start of the code in ROM
     lsr.w #2, d6
     subq #1, d6
@@ -206,18 +287,9 @@ pre_auto:
 ; register, and the cache is turned off; the speed stays. Nothing has written
 ; the machine type into the shared variables yet, so the cookie says.
 megaste_take:
-	move.l _p_cookies.w, d0
-	beq.s .megaste_take_done
-	move.l d0, a0
-.megaste_take_next:
-	move.l (a0)+, d0
-	beq.s .megaste_take_done
-	cmp.l #'_MCH', d0
-	beq.s .megaste_take_mch
-	addq.w #4, a0
-	bra.s .megaste_take_next
-.megaste_take_mch:
-	cmp.l #COOKIE_JAR_MEGASTE, (a0)
+	move.l #'_MCH', d1
+	bsr find_cookie
+	cmp.l #COOKIE_JAR_MEGASTE, d0
 	bne.s .megaste_take_done
 	st 4(sp)							; a setting to put back
 	move.b MEGASTE_SPEED_CACHE_REG.w, 5(sp)
@@ -239,13 +311,68 @@ start_rom_code:
 	bsr detect_hw
 	bsr get_tos_version
 
-; Enable bconin to return shift key status
+; d7 keeps what leave_terminal puts back, in its high word: send_sync counts in
+; the low one. a4 and a5 keep the resolution to go back to, and a6 the screen. The
+; TOS calls keep them whole, but send_write_sync does not: save d7 and a4 around it.
+
+; Enable bconin to return shift key status. With this bit set, programs get the
+; shift keys' state with every key, so the setting goes back at the end.
+	move.b _conterm.w, d7		; High byte: the setting as TOS left it
+	lsl.w #8, d7
 	or.b #%1000, _conterm.w
+
+; On a TT, switch the internal speaker off.
+	move.b #YM_TT_SPEAKER_OFF, d7	; Low byte: port A. Not a TT: nothing to switch on
+	move.l #'_MCH', d1
+	bsr find_cookie
+	swap d0
+	cmp.w #MCH_TT, d0
+	bne.s .speaker_done
+	read_ym #YM_PORT_A
+	move.b d0, d7				; Port A as TOS left it
+	port_a_or #YM_TT_SPEAKER_OFF
+.speaker_done:
+	swap d7
 
 ; Get the resolution of the screen
 	get_rez
-	cmp.w #2, d0				; Check if the resolution is 640x400 (high resolution)
+	move.w d0, d3				; Keep it: d3 survives the TOS calls
+
+; On a Falcon, Getrez only describes the ST compatible modes: in 640x480 in 16
+; colours it says ST high. Any other Falcon mode counts as REZ_FALCON, and the
+; exact mode is kept in a4 to put it back.
+	move.l #'_VDO', d1
+	bsr find_cookie
+	swap d0
+	cmp.w #3, d0				; $0003xxxx: Falcon video
+	bne.s .rez_known
+	get_falcon_mode
+	move.w d0, a4				; Remember the Falcon mode
+	btst #7, d0					; An ST compatible mode: Getrez is right
+	beq.s .rez_falcon
+	cmp.w #REZ_ST_MEDIUM, d3	; ST medium is switched too: back to this very mode
+	bne.s .rez_known
+.rez_falcon:
+	moveq #REZ_FALCON, d3
+.rez_known:
+	move.w d3, d0
+
+	move.w #-1, a5				; Resolution to restore in boot_gem: none yet
+	cmp.w #REZ_ST_HIGH, d0		; Check if the resolution is 640x400 (high resolution)
 	beq .print_loop_high		; If it is, print the message in high resolution
+	tst.w d0					; ST low is drawn as it is
+	beq.s .print_loop_low
+	cmp.w #REZ_TT_HIGH, d0		; TT high stays: its mono monitor cannot show ST low
+	ifne DRAW_TT_HIGH == 1
+	beq .start_tt_high
+	else
+	beq .print_loop_high
+	endif
+
+; Any other resolution (ST medium, TT medium, TT low, a Falcon mode) is
+; switched to ST low. a4 and a5 survive the TOS calls and nothing here uses them.
+	move.w d0, a5				; Remember the resolution
+	set_rez #REZ_ST_LOW, #0
 
 .print_loop_low:
 	vsync_wait
@@ -265,11 +392,7 @@ start_rom_code:
 	move.l d2, (a0)+			; Copy the word to the screen memory
 	move.l d2, (a0)+			; Copy the word to the screen memory
 	dbf d0, .copy_screen_low    ; Loop until all the message is copied
-
-; Check the different commands and the keyboard
-	check_commands
-
-	bra .print_loop_low		; Continue printing the message
+	bra .check
 
 .print_loop_high:
 	vsync_wait
@@ -310,12 +433,75 @@ start_rom_code:
 
 	dbf d0, .copy_screen_row_high   ; Loop until all the message is copied
 
-; Check the different commands and the keyboard
+; Check the different commands and the keyboard, whatever the resolution
+.check:
 	check_commands
 
-	bra .print_loop_high		; Continue printing the message
-	
+	get_rez						; Continue printing the message
+	tst.w d0
+	beq .print_loop_low
+	ifne DRAW_TT_HIGH == 1
+	cmp.w #REZ_TT_HIGH, d0
+	beq .print_loop_tt_high
+	endif
+	bra .print_loop_high
+
+	ifne DRAW_TT_HIGH == 1
+; TT high, 1280x960 in one plane: each pixel is drawn 4x4, which takes 1280x800,
+; with 80 empty lines above and below. The translation table doubles the pixels
+; of a byte; looking both halves of the result up again makes them four.
+.start_tt_high:
+	move.l a6, a0				; Clear the screen: TOS has its logo at the top
+	move.w #((ROWS_TT_HIGH * BYTES_ROW_TT_HIGH / 4) -1), d0
+.clear_tt_high:
+	clr.l (a0)+
+	dbf d0, .clear_tt_high
+
+.print_loop_tt_high:
+	vsync_wait
+
+	lea TOP_TT_HIGH(a6), a1		; First line of the picture on the screen
+	move.l #FRAMEBUFFER_ADDR, a0	; Set the cartridge ROM address in a0
+	move.l #TRANSTABLE, a3		; Set the translation table in a3
+	move.w #(ROWS_HIGH -1), d0	; Set the number of rows to copy - 1
+.copy_row_tt_high:
+	moveq #(COLS_HIGH -1), d1	; Set the number of columns to copy - 1
+.copy_col_tt_high:
+	move.w (a0)+, d2			; Two bytes, the left one in the low half
+	ifne DISPLAY_BYPASS_FRAMEBUFFER == 0
+	rol.w #8, d2				; The framebuffer has it in the high one
+	endif
+	bsr .draw_byte_tt_high
+	lsr.w #8, d2				; The right one
+	bsr .draw_byte_tt_high
+	dbf d1, .copy_col_tt_high
+	lea (3 * BYTES_ROW_TT_HIGH)(a1), a1	; Three lines are already drawn
+	dbf d0, .copy_row_tt_high
+	bra .check
+
+; Draw the low byte of d2, 32x4 pixels, at a1, and move a1 to its right
+.draw_byte_tt_high:
+	moveq #0, d3
+	move.b d2, d3
+	add.w d3, d3
+	move.w (a3, d3.w), d3		; 16 pixels
+	moveq #0, d4
+	move.b d3, d4				; The right 8
+	lsr.w #8, d3				; The left 8
+	add.w d3, d3
+	add.w d4, d4
+	move.w (a3, d3.w), d5
+	swap d5
+	move.w (a3, d4.w), d5		; 32 pixels
+	move.l d5, (3 * BYTES_ROW_TT_HIGH)(a1)
+	move.l d5, (2 * BYTES_ROW_TT_HIGH)(a1)
+	move.l d5, BYTES_ROW_TT_HIGH(a1)
+	move.l d5, (a1)+
+	rts
+	endif
+
 .reset:
+	speaker_restore				; The TT speaker back before the reset too
     move.l #PRE_RESET_WAIT, d6
 .wait_me:
     subq.l #1, d6           ; Decrement the outer loop
@@ -328,25 +514,37 @@ start_rom_code:
 	jmp (a0)
 	nop
 
+; Both ways out jump to the cartridge first: leave_terminal can change the
+; resolution, and that could write over this copy.
 boot_gem:
-	; If we get here, continue loading GEM
-	megaste_hand_back
-    rts
+	jmp leave_to_gem
 
-; Dispatcher for the user firmware module. Reached on CMD_START via the
-; sentinel poll in check_commands. The cartridge image places userfw.s
-; at offset $0800 (USERFW = $FA0800) through target/atarist/src/userfw.ld;
-; main.s simply hands control over with a one-way jmp. Apps that want
-; to chain multiple modules can change this to a sequence of jsr / jmp
-; the same way md-drives-emulator's rom_function dispatches into
-; GEMDRIVE/FLOPPYEMUL/ACSIEMUL/RTCEMUL.
 rom_function:
-	; The user firmware's rts goes back to TOS, so the Mega STE's word comes
-	; off the stack first and the user's cache setting is back. Code there
-	; that talks to the cartridge turns the cache off around each send
-	; (megaste_cache_off / megaste_cache_back in inc/sidecart_macros.s).
-	megaste_hand_back
-    jmp USERFW
+	jmp leave_to_userfw
+
+; Look a cookie up in the jar. d1 is its name. Return its value in d0, or 0
+; when there is no jar or no such cookie. Clobbers a0.
+; TOS has a jar since 1.06. Older versions never clear its pointer, so after a
+; reset it can be one that a program left behind.
+find_cookie:
+	moveq #0, d0
+	move.l _sysbase.w, a0
+	cmp.w #$0106, 2(a0)			; The version of TOS
+	blo.s .cookie_done
+	move.l _p_cookies.w, d0
+	beq.s .cookie_done			; No cookie jar
+	move.l d0, a0
+.cookie_next:
+	move.l (a0)+, d0			; Cookie name, 0 at the end of the jar
+	beq.s .cookie_done
+	cmp.l d1, d0
+	beq.s .cookie_found
+	addq.l #4, a0				; Skip the cookie value
+	bra.s .cookie_next
+.cookie_found:
+	move.l (a0), d0
+.cookie_done:
+	rts
 
 ; Shared functions included at the end of the file
 ; Don't forget to include the macros for the shared functions at the top of file
@@ -370,6 +568,50 @@ rom_function:
 main_end:
 
 end_rom_code:
+	even
+
+; Leave the computer as TOS had it. A subroutine, for any way out: call it once, as
+; it changes d7, and expect d0-d2 and a0-a2 changed too. Call it from the cartridge:
+; the copy under the screen jumps here first (jmp, never bsr: the distance is not the
+; same in the copy), because the change of resolution could write over that copy.
+; Not before the start has filled a4, a5 and d7, up to the first picture.
+leave_terminal:
+	speaker_restore
+	lsr.w #8, d7
+	move.b d7, _conterm.w
+	; The resolution TOS started in, if the screen was switched to ST low
+	cmpa.w #-1, a5
+	beq.s .rez_unchanged
+	set_rez a5, a4
+.rez_unchanged:
+	rts
+
+; Continue loading GEM: back to TOS.
+leave_to_gem:
+	bsr leave_terminal
+	megaste_hand_back
+	rts
+
+; Dispatcher for the user firmware module. Reached on CMD_START via the
+; sentinel poll in check_commands. The cartridge image places userfw.s
+; at offset $0800 (USERFW = $FA0800) through target/atarist/src/userfw.ld;
+; main.s simply hands control over with a one-way jmp. Apps that want
+; to chain multiple modules can change this to a sequence of jsr / jmp
+; the same way md-drives-emulator's rom_function dispatches into
+; GEMDRIVE/FLOPPYEMUL/ACSIEMUL/RTCEMUL.
+leave_to_userfw:
+	; The user firmware's rts goes back to TOS, so the screen and the Mega
+	; STE's word are put back first. Code there that talks to the cartridge
+	; turns the cache off around each send (megaste_cache_off /
+	; megaste_cache_back in inc/sidecart_macros.s).
+	bsr leave_terminal
+	megaste_hand_back
+	jmp USERFW
+
 end_pre_auto:
 	even
 	dc.l 0
+main_size			equ * - ROM4_ADDR
+	ifgt main_size - (USERFW - ROM4_ADDR)
+	fail main.s is past the 2 KB it has before USERFW
+	endif

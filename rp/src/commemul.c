@@ -24,8 +24,7 @@
 // a drain is bringing Wi-Fi up (about 0.9 s), which that covers. 2^13 words
 // (4,096) would be just short, so 2^14 (8,192 samples, 16 KB): about two whole
 // sends. A lap beyond that is counted in commOverruns and its samples dropped.
-// The ring must be aligned to its size for the DMA's address wrap, and a
-// smaller ring also wastes less RAM on that alignment.
+// The ring must be aligned to its size for the DMA's address wrap.
 #define COMM_RING_BITS 14u
 #define COMM_RING_SIZE_BYTES (1ul << COMM_RING_BITS)
 #define COMM_RING_WORDS (COMM_RING_SIZE_BYTES / sizeof(uint16_t))
@@ -35,8 +34,10 @@
 // the transfer count runs out and capture stops.
 #define COMM_DMA_REARM_THRESHOLD (0x80000000u)
 
+// In its own section at the start of RAM (memmap_rp.ld), where the alignment
+// leaves no gap. Not zeroed at boot: only what the DMA has written is read.
 static uint16_t commRing[COMM_RING_WORDS]
-    __attribute__((aligned(COMM_RING_SIZE_BYTES)));
+    __attribute__((aligned(COMM_RING_SIZE_BYTES), section(".comm_ring")));
 static uint32_t commReadIdx = 0;
 // Samples captured since the channel was last armed, as of the last poll.
 static uint32_t commLastWritten = 0;

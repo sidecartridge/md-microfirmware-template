@@ -26,10 +26,16 @@ jobs:
     - name: Checkout the code
       uses: actions/checkout@v4
 
+    - name: Check that this commit can be released
+      run: make check-release
+
     - name: Set up Python ${{ matrix.python-version }}
       uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python-version }}
+
+    - name: Check that the code only reads Booster's global settings
+      run: python3 tools/check_global_settings.py
 
     - name: Install the build tools
       run: |
@@ -56,7 +62,7 @@ jobs:
           echo "PICO_TOOLCHAIN_PATH=$HOME/arm-gnu-toolchain/bin" >> "$GITHUB_ENV"
 
     - name: Install AtariST Toolkit Docker image
-      run: curl -sL https://github.com/sidecartridge/atarist-toolkit-docker/releases/download/v1.2.1/install_atarist_toolkit_docker.sh | bash
+      run: curl -sL https://github.com/sidecartridge/atarist-toolkit-docker/releases/download/v1.5.0/install_atarist_toolkit_docker.sh | bash
 
     - name: Date the build by its commit
       run: echo "RELEASE_DATE=$(git log -1 --format=%cd --date=format:'%Y-%m-%d %H:%M:%S')" >> "$GITHUB_ENV"

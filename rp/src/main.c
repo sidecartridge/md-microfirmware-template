@@ -15,6 +15,7 @@
 #include "hardware/vreg.h"
 #include "pico/stdlib.h"
 #include "reset.h"
+#include "select.h"
 
 // This is the main.c file for the app or microfirmware. It is the entry point
 // for the application. It is the first file that is executed when the
@@ -34,6 +35,13 @@
 // should be modified when adding new features to the application.
 
 int main() {
+  // SELECT held down while switching on goes straight to Booster. It is the way
+  // out of an app that hangs or cannot read its settings, so nothing may come
+  // before it, and it is the one feature that belongs in this file.
+  if (select_heldAtStart()) {
+    reset_jump_to_booster();
+  }
+
   // Set the clock frequency. Keep in mind that if you are managing remote
   // commands you should overclock the CPU to >=225MHz
   set_sys_clock_khz(RP2040_CLOCK_FREQ_KHZ, true);

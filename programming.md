@@ -46,7 +46,7 @@ If you want to contribute to the projects as a developer, you'll need a Raspberr
 
 - Visual Studio Code is highly recommended if you want to debug the code. You can find the configuration files in the `.vscode` folder. 
 
-- An Atari ST/STE/MegaST/MegaSTE computer. You can also use an emulator such as Hatari or STEEM for testing purposes, but you cannot really test any real functionality of the app without a real computer.
+- An Atari ST/STE/MegaST/MegaSTE computer. `tools/dev/emu_tests.py` runs the firmware in an emulated one (see `tools/dev/README.md`), but not the cartridge bus nor anything that depends on timing: for those you need the real computer.
 
 ### Setup a Raspberry Pi Pico development environment from scratch
 
@@ -324,10 +324,16 @@ In the template app there is only an example of the settings:
 
 ```c
 static SettingsConfigEntry defaultEntries[] = {
-    {ACONFIG_PARAM_FOLDER, SETTINGS_TYPE_STRING, "/test"},
+    {ACONFIG_PARAM_FOLDER, SETTINGS_TYPE_STRING, "/md-microfirmware-template"},
     {ACONFIG_PARAM_MODE, SETTINGS_TYPE_INT, "255"},  // 255: Menu mode
 };
 ```
+
+**`FOLDER` is the app's own folder on the micro SD card. Before the first build of a new app, change it to a name that no other app uses.** The build stops in a repository with another name that still has the template's folder, or `/test`.
+
+If your app already has users, changing the default later does not move their files: who has the old folder stored keeps using it, and a new user, or one who erases the settings, starts with the new one, empty. Choose the name once, before the first release.
+
+With the development UUID (`44444444-4444-4444-8444-444444444444`), `aconfig_init` always uses the default `FOLDER` of this array and ignores the stored one: all the apps in development share that UUID and its settings, so the stored folder may be another app's. With the app's own UUID, the stored folder is used.
 
 The local settings has to be initialized in the `main.c` file of the app once we have already verified that the app uuid key of the app exists and it is correct. The `CURRENT_APP_UUID_KEY` is the uuid of the app that is being executed.
 
@@ -392,6 +398,8 @@ The `display.c` should be wrapped by a more high level display manager that will
 This module is responsible for implementing a simple terminal interface to display text on the external display. It uses the `display.c` module to draw the text and implement the functionality, and also the `tprotocol.h` header file to implement the communication protocol with the remote computer; the core of the microfirmware app.
 
 This modelo implements the commands that listen for remote keystrokes and convert them into ASCII characters that combined form the terminal commands. In this version the terminal commands are very simple and only implement the basic functionality to manage the local settings, exit the app or launch the Booster app.
+
+A command that must ask first draws its question with `display_termQuestion()` and takes the keys with `term_setKeyHandler()` until it is answered. `cmdBooster` in `emul.c` does it before it leaves for Booster.
 
 ##### download.c
 
@@ -493,7 +501,7 @@ The global settings has to be initialized in the `main.c` file right after chang
   }
 ```
 
-Then, access the global settings using the `gconfig_getContext()` function to get the context of the settings and use it to read and write the settings, as usual.
+Then, access the global settings using the `gconfig_getContext()` function to get the context of the settings and use it to read them.
 
 ```c
   SettingsConfigEntry *appsFolder =
@@ -503,7 +511,7 @@ Then, access the global settings using the `gconfig_getContext()` function to ge
   }
 ```
 
-Writing to the global settings is not allowed from the microfirmware apps. Use the Booster app to modify the global settings. 
+An app never writes, saves or erases the global settings: they belong to the Booster app. It writes only its own, with `aconfig_getContext()`. The one exception is the factory reset, `reset_deviceAndEraseFlash()` in `reset.c`. `tools/check_global_settings.py` checks it in GitHub's builds.
 
 ##### network.c
 
@@ -627,7 +635,7 @@ Let's look at an example of how to use the `sdcard.c` module to read a file from
 FATFS fsys;
 SettingsConfigEntry *folder =
     settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_FOLDER);
-char *folderName = "/test";  // MODIFY THIS TO YOUR FOLDER NAME
+char *folderName = "/my-app";  // THE SAME NAME AS IN aconfig.c
 if (folder == NULL) {
   DPRINTF("FOLDER not found in the configuration. Using default value\n");
 } else {
@@ -658,10 +666,11 @@ As described in the section about networking, do not try to access the micro SD 
 
 This module is responsible for handling the SELECT button on the device. 
 
-The SELECT can have two different functions:
+The SELECT can have three different functions:
 
 - Short SELECT: Push and release. The template restarts the RP, which brings the app back to its configuration menu.
 - Long SELECT: Push and hold for ten (10) seconds (`SELECT_LONG_RESET`). This is a factory reset: `reset_deviceAndEraseFlash()` erases the global settings and the device restarts into the Booster app, which then clears the settings of every app.
+- SELECT held while switching on: straight to the Booster app, before anything else runs. It is the way out of an app that hangs or cannot read its settings. Press it before switching on, count to two and let go: the button is read as soon as the RP starts. Don't wait for the screen. A Falcon can take longer than ten seconds to show anything, and ten seconds is a factory reset, in the app's menu and in Booster up to v2.6.0. That Booster may start twice. The RP must start too: if USB keeps it powered, switching the ST on doesn't restart it. The first lines of `main()` do it, with `select_heldAtStart()`. Never call `select_configure()` there: `emul_start()` calls it later, and the SDK panics when it is called twice.
 
 `select_poll()` runs the button's state machine and never blocks. It debounces over 30 ms and calls the long-press callback as soon as the button has been held for `SELECT_LONG_RESET`; otherwise it calls the short-press callback on release. Call it from the main loop and from every long wait, next to `chandler_loop()`. A GPIO edge interrupt set up by `select_configure()` records a press that started and ended while nothing could poll, and the next call handles it.
 
@@ -772,7 +781,7 @@ The app in `main.s` is a very simple app. In fact, is deliberately simple on pur
 2. Depending on the resolution, copies the frame buffer in the ROM cartridge memory and display it in LOW or HIGH resolution.
 3. Checks for the keystrokes and send the commands
 4. If some of the commands wants to continue to GEM or RESET, do it.
-5. On `CMD_START` (sentinel value `4`), branches to `rom_function`, which `jmp`s to the user firmware module at `USERFW = $FA0800`.
+5. On `CMD_START` (sentinel value `4`), branches to `rom_function` and from there to `leave_to_userfw`, which gives the machine back as TOS had it and `jmp`s to the user firmware module at `USERFW = $FA0800`.
 
 It's very important to note that this app does not use a single byte of RAM memory at all (except the screen or system variables, obviously) so all developers must take these three ways:
 1. Develop the app without using the RAM memory. Challenging, but possible sending the data to store as a command and letting the microcontroller shared memory space to handle the trick. 
@@ -788,7 +797,7 @@ The cartridge image is split into two `.text` sections by `target/atarist/src/us
 | `0x000000`  | `$FA0000`       | 2 KB    | `main.s` — boot + dispatch    |
 | `0x000800`  | `$FA0800`       | 6 KB    | `userfw.s` — user firmware    |
 
-`USERFW equ (ROM4_ADDR + $800)` names the entry. Once the RP writes `CMD_START` to the cartridge sentinel, `main.s`'s `check_commands` macro `beq`s to `rom_function`, which puts back a Mega STE's cache setting and does `jmp USERFW`. The top of the stack is then TOS's return address: an `rts` from the user firmware lets TOS carry on booting, as the demo does.
+`USERFW equ (ROM4_ADDR + $800)` names the entry. Once the RP writes `CMD_START` to the cartridge sentinel, `main.s`'s `check_commands` macro `beq`s to `rom_function`, which jumps to `leave_to_userfw`: that puts back the resolution, `_conterm`, a TT's speaker and a Mega STE's cache setting, and does `jmp USERFW`. The top of the stack is then TOS's return address: an `rts` from the user firmware lets TOS carry on booting, as the demo does.
 
 How to launch the user firmware:
 - From the RP/terminal side: pick `[F]irmware` in the menu (key `f`). The `cmdFirmware` handler in `rp/src/emul.c` writes `DISPLAY_COMMAND_START` (= `4` = `CMD_START`) to the cartridge sentinel via `SEND_COMMAND_TO_DISPLAY`. The m68k's vsync-polled `check_commands` then dispatches to `USERFW`. The command is refused until the RP has had the ST's hello since it started: after an RP-only reboot, reset the ST first.
@@ -825,7 +834,7 @@ Adding more modules (mirroring md-drives-emulator's `gemdrive.ld` pattern):
 1. Pick an offset within the cartridge budget and add a new `.text_<name> 0x????? : { <name>.o(.text) }` section to `userfw.ld`.
 2. Mirror the offset on the m68k side with an `equ (ROM4_ADDR + $????)` symbol in `inc/sidecart_layout.s`.
 3. Add the `.o` target to `target/atarist/Makefile` and link it in. A module that talks to the RP includes the same files as `userfw.s` and ends with the NOP tail.
-4. Either chain modules from `rom_function` (e.g. `jsr GEMDRIVE / jsr FLOPPYEMUL / jmp USERFW`), or add a new sentinel command and dispatch from `check_commands`.
+4. Either chain modules in `leave_to_userfw`, after its `bsr leave_terminal` and `megaste_hand_back` (e.g. `jsr GEMDRIVE / jsr FLOPPYEMUL / jmp USERFW`), or add a new sentinel command and dispatch from `check_commands`.
 
 #### The Transmision Protocol (TPROTOCOL)
 
@@ -1017,6 +1026,10 @@ How the exchange works, and what each side may assume:
 - **The RP answers first**, from its main loop, which drains the command ring on every pass without waiting. Measured on an ST: about 2 ms per command with a 4-byte payload, 3 ms with a 1 KB payload.
 - **A Mega STE's cache must be off while the ST talks to the cartridge**; its speed does not matter. `main.s` handles the setup menu. User firmware wraps each send in `megaste_cache_off` / `megaste_cache_back`.
 - **A 68030 (TT, Falcon) needs its instruction cache cleared** after code is copied into RAM and run. The senders do it when they copy their wait loop.
+- **The 68030 must not cache the cartridge.** TOS 4.04 marks it "cache inhibit" in the MMU's table; with the mark cleared, a real Falcon loses bit 0 of every address and no command arrives. So each sender runs inside `cartridge_guard`, which on a 68030 only (by the `_CPU` cookie) loads TT0 to make data reads below 16 MB uncached, empties the data cache, and puts TT0 back after the answer. Proven on a real Falcon with the mark cleared and the data cache off: every command arrives with it, none without it. Not proven with the data cache on, where md-devops' test hung and the cause is not known. Your own reads of the cartridge, outside a send, are not covered: call `clear_caches` before reading something the RP may have changed.
+  - **In supervisor mode**: supported. Code started from the cartridge is in it.
+  - **In user mode**: a bus error on every machine, an ST included. Put `SENDER_GUARD equ 0` before the include; the module's commands then have no protection on a 68030.
+  - **In an interrupt**: supported, unless it interrupts another send, as both would use one token. That was so before, too.
 
 - **The cartridge window is read-only from the ST.** Writes to `$FA0000`-`$FAFFFF` are silently lost on the bus. The ST changes what the RP holds by sending a command, such as `CMD_SET_SHARED_VAR` below.
 
@@ -1024,7 +1037,7 @@ If the user firmware hooks a trap (GEMDOS, BIOS, XBIOS) to stay resident, md-dri
 
 - **Push nothing on the caller's stack before knowing the call is yours.** TOS 1.04 starts GEM on a 132-byte stack and calls GEMDOS from it with about 110 bytes to spare; decide from `d0` (and `a0` for a user-mode caller) and run the calls you take on a stack of your own.
 - **Find the arguments where the caller left them.** From supervisor mode they are on `sp` (plus 2 when `_longframe` is set, on a 68010 or later); from user mode they are at `usp` as it is, since the format word goes on the supervisor stack only.
-- **Code reached from a trap's `rte` runs in the caller's mode.** In user mode the first 2 KB of memory is a bus error: no system variables there, and no sender that copies its wait loop (it reads `_dskbufp` at `$4C6`).
+- **Code reached from a trap's `rte` runs in the caller's mode.** In user mode the first 2 KB of memory is a bus error: no system variables there, and no sender without `SENDER_GUARD equ 0` (it reads `_longframe` at `$59E`) or that copies its wait loop (it reads `_dskbufp` at `$4C6`).
 - **Give the caller its registers back as TOS does**: every one but `d0` to a supervisor-mode caller, all but `a0` to a user-mode one. Programs count on it.
 
 `$FF00` (`CMD_SET_SHARED_VAR`, `CHANDLER_SET_SHARED_VAR` on the RP) is answered by the RP's chandler itself: "set shared variable d3 to d4". `main.s` uses it at every boot, through `detect_hw` and `get_tos_version`, to publish the machine (`_MCH` cookie, 0 for an ST) in shared variable 0 and the TOS version in variable 1.
@@ -1082,6 +1095,8 @@ To build a debug version of the app, run the following command:
 ```sh
 ./build.sh pico_w debug <YOUR UUID4 HERE>
 ```
+
+All applications need a folder of their own on the micro SD card: set the default `FOLDER` in `rp/src/aconfig.c` before the first build, which stops without it.
 
 All applications need a unique UUID4. You can generate one using the `uuidgen` command in Linux or macOS, or by using an online UUID generator. If you are developing a new app, you can use the UUID4 for development `44444444-4444-4444-8444-444444444444`.
 

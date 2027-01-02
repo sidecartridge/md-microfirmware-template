@@ -2,12 +2,14 @@
 """Run the ST-side command-path tests (sttest.s) on the hardware.
 
 Builds a temporary copy of the tree (tools/dev/builds/sttree) with sttest.s in
-place of userfw.s, assembles the cartridge image, flashes the debug firmware
+place of userfw.s, assembles the cartridge image, flashes the release firmware
 from that copy, reboots the ST through the sentinel so it runs the new
-cartridge code, starts the tests with [F]irmware, and reads the results from
-the console log. Never touches the working tree and never opens the UART:
-`tools/dev/console.py watch` must be running. Leaves the test firmware on the
-RP; flash the real one afterwards (`tools/dev/flash.sh debug`).
+cartridge code, starts the tests as [F]irmware does, and reads the results from
+the shared variables. Everything goes through the probe. Never touches the
+working tree. Leaves the test firmware on the RP; flash the real one afterwards
+(`tools/dev/flash.sh release`). --debug tests the debug firmware instead, which
+download_harness.py needs; --connect-race always does, and reads its log:
+`tools/dev/console.py watch` must be running for it.
 
     python3 tools/dev/st_harness.py                 # build, flash, reboot the ST, run
     python3 tools/dev/st_harness.py --oversize      # also send the oversize frame (T5)
@@ -17,6 +19,8 @@ RP; flash the real one afterwards (`tools/dev/flash.sh debug`).
     python3 tools/dev/st_harness.py --label before  # name the report
     python3 tools/dev/st_harness.py --connect-race  # the ST's boot commands during the RP's Wi-Fi connect
     python3 tools/dev/st_harness.py --mste 16c      # a Mega STE at 16 MHz with the cache for the run
+    python3 tools/dev/st_harness.py --no-mark       # a Falcon whose 68030 may cache the cartridge (T7)
+    python3 tools/dev/st_harness.py --no-mark --no-guard   # its control: no command may arrive
 
 The tests: T0 what the cartridge hands over (the return address into TOS, the
 machine), T1 the flags each sender returns with, T2 the registers each send
@@ -24,8 +28,9 @@ changes, T3 100 small commands, T4 10 commands of 1 KB, T5 an oversize frame
 and then an ordinary command, T6 a long burst of 1 KB commands. On a Mega STE
 T0 also reports the speed and cache at the handover, which must be the user's
 setting; --mste sets them for the run (8, 16 or 16c), as the user would, and
-the ST's closing reboot keeps whatever the reset leaves. Exits 0 when
-every check passes. Writes tools/dev/logs/st-harness-<label>-<time>.json.
+the ST's closing reboot keeps whatever the reset leaves. T7 (--no-mark) clears
+TOS's "cache inhibit" mark of the cartridge on a 68030 and turns the data cache
+off, and every other test runs so. Exits 0 when every check passes. Writes tools/dev/logs/st-harness-<label>-<time>.json.
 """
 
 import argparse
@@ -33,6 +38,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -45,7 +51,14 @@ TREE = os.path.join(DEV, "builds", "sttree")
 sys.path.insert(0, DEV)
 import swd  # noqa: E402
 
-CMD_RESET, CMD_NOP = 1, 0
+CMD_RESET, CMD_NOP, CMD_START = 1, 0, 4
+CMD_SET_SHARED_VAR = 0xFF00
+
+# The results sttest.s keeps in the shared variables, in its order: each has four,
+# its number and three values, after the two that the ST sets at every boot.
+REPORTS = [0x7F10, 0x7F00, 0x7F11, 0x7F02, 0x7F04, 0x7F07, 0x7F09, 0x7F0B, 0x7F1F, 0x7F0E,
+           0x7F12, 0x7F7F]
+FIRST_RESULT = 2
 
 
 # The temporary tree sits inside the repository, so without this its builds
@@ -62,6 +75,17 @@ def run(*args, cwd=REPO, timeout=900, env=None):
     p = subprocess.run(args, cwd=cwd, capture_output=True, text=True,
                        timeout=timeout, env=env)
     return p.returncode, p.stdout + p.stderr
+
+
+def lost_headers(elf):
+    """(the command of the last frame whose header arrived whole, how many headers
+    came after it without their bit 0), from the capture ring."""
+    defs = swd.include_defines()
+    header = defs["PROTOCOL_HEADER"]
+    words = [s ^ defs["CHANDLER_ADDRESS_HIGH_BIT"] for s in swd.ring_snapshot(elf)[0]]
+    whole = [i for i, word in enumerate(words[:-1]) if word == header]
+    last = whole[-1] if whole else -1
+    return words[last + 1] if whole else None, words[last + 1:].count(header & ~1)
 
 
 class LogCursor:
@@ -91,7 +115,7 @@ def mste_setting(reg):
     return f"{'16' if reg & 2 else '8'} MHz, cache {'on' if reg & 1 else 'off'}"
 
 
-def build(oversize, long_burst=False, mste=-1):
+def build(oversize, long_burst=False, mste=-1, no_mark=False, no_guard=False, kind="release"):
     print("build: temporary tree with sttest.s as userfw.s")
     if os.path.exists(TREE):
         shutil.rmtree(TREE)
@@ -108,24 +132,26 @@ def build(oversize, long_burst=False, mste=-1):
     with open(os.path.join(TREE, "target", "atarist", "src", "userfw.s"), "w") as f:
         f.write(f"STTEST_OVERSIZE equ {1 if oversize else 0}\n"
                 f"STTEST_LONG equ {1 if long_burst else 0}\n"
-                f"STTEST_MSTE equ {mste}\n" + src)
+                f"STTEST_MSTE equ {mste}\n"
+                f"STTEST_NOMARK equ {1 if no_mark else 0}\n"
+                f"SENDER_GUARD equ {0 if no_guard else 1}\n" + src)
     at = os.path.join(TREE, "target", "atarist")
     env = dict(os.environ, STCMD_NO_TTY="1")
     rc, out = run("./build.sh", at, "release", cwd=at, env=env)
     if rc != 0:
         sys.exit("m68k build failed:\n" + out[-3000:])
     print("  " + [l for l in out.splitlines() if "Cartridge code" in l][0])
-    rc, out = run(os.path.join(DEV, "flash.sh"), "debug", "--src",
+    rc, out = run(os.path.join(DEV, "flash.sh"), kind, "--src",
                   os.path.join(TREE, "rp", "src"), "--build-only")
     if rc != 0:
         sys.exit("RP build failed:\n" + out[-3000:])
     print("  " + out.strip().splitlines()[-1])
 
 
-def elf_path():
-    rc, out = run(os.path.join(DEV, "flash.sh"), "debug", "--src",
+def elf_path(kind="release"):
+    rc, out = run(os.path.join(DEV, "flash.sh"), kind, "--src",
                   os.path.join(TREE, "rp", "src"), "--build-only")
-    m = re.search(r"Built debug \S+: (\S+)/rp\.uf2", out)
+    m = re.search(r"Built \S+ \S+: (\S+)/rp\.uf2", out)
     return os.path.join(m.group(1), "rp.elf")
 
 
@@ -162,21 +188,45 @@ def wait_st_menu(elf, timeout):
     return False
 
 
-def parse_reports(text):
-    """{command id: [D3, D4, D5, ...]} from term_loop's trace lines."""
-    reports = {}
-    current = None
-    for line in text.splitlines():
-        m = re.search(r"Command ID: (\d+)\. Size: (\d+)", line)
-        if m:
-            current = int(m.group(1))
-            reports.setdefault(current, [])
-            reports[current] = []
-            continue
-        m = re.search(r"Payload D[3-6]: 0x([0-9A-Fa-f]+)", line)
-        if m and current is not None:
-            reports[current].append(int(m.group(1), 16))
-    return reports
+def variables_address(elf):
+    return swd.cartridge_window(elf) + swd.include_defines()["CHANDLER_SHARED_VARIABLES_OFFSET"]
+
+
+def variables(elf):
+    """The shared variables as the ST reads them: longs of two RP-order words."""
+    data = swd.read_memory(variables_address(elf), (FIRST_RESULT + 4 * len(REPORTS)) * 4)
+    return [hi << 16 | lo for hi, lo in struct.iter_unpack("<HH", data)]
+
+
+def clear_variables(elf, first):
+    count = FIRST_RESULT + 4 * len(REPORTS) - first
+    swd.openocd(f"mww 0x{variables_address(elf) + first * 4:08x} 0 {count}")
+
+
+def parse_reports(values):
+    """{number: [d3, d4, d5]} of the results that have arrived."""
+    return {number: values[at + 1:at + 4] for number, at in
+            zip(REPORTS, range(FIRST_RESULT, len(values), 4)) if values[at] == number}
+
+
+def wait_report(elf, number, timeout):
+    end = time.time() + timeout
+    while time.time() < end:
+        if number in parse_reports(variables(elf)):
+            return True
+        time.sleep(1.0)
+    return False
+
+
+def wait_rp_menu(elf, timeout):
+    """The RP's menu is drawn once Wi-Fi is up or has failed, just before its main loop."""
+    end = time.time() + timeout
+    while time.time() < end:
+        rc, out = run(sys.executable, os.path.join(DEV, "swd.py"), "text", "--elf", elf)
+        if rc == 0 and "Select an option" in out:
+            return True
+        time.sleep(1.0)
+    return False
 
 
 REGS = ["d1", "d2", "d3", "d4", "d5", "d6", "d7", "a0", "a1", "a2", "a3", "a4"]
@@ -227,27 +277,20 @@ def connect_race(elf, sent, label):
 
 def reboot_st(elf, sent):
     """Reboot the ST through the sentinel so it runs the new cartridge code, and
-    check it said hello; returns the shared variables and the boot trace."""
+    check that it published its machine and TOS, which it returns."""
     print("reboot the ST so it runs the new cartridge code")
-    boot = LogCursor()
+    clear_variables(elf, 0)
     write_sentinel(sent, CMD_RESET)
     time.sleep(0.6)
     write_sentinel(sent, CMD_NOP)
     if not wait_st_menu(elf, 60):
         sys.exit("the ST did not come back to the setup menu")
-    boot_trace = boot.new()
     print("  ST back in the setup menu")
-    rc, out = run(sys.executable, os.path.join(DEV, "swd.py"), "shared", "--elf", elf, "--all")
-    svars = {int(m.group(1)): int(m.group(2), 16)
-             for m in re.finditer(r"\[\s*(\d+)\][^\n]*?0x([0-9a-f]{8})", out)}
-    set_lines = re.findall(r"Setting shared variable (\d+) to (\w+)", boot_trace)
-    print(f"  after boot: shared variable 0 = 0x{svars.get(0, 0):08x}, 1 = 0x{svars.get(1, 0):08x}; "
-          f"set by the ST during boot: {set_lines or 'nothing'}")
-    hello = "The ST has booted" in boot_trace
-    print(f"  hello from the ST during boot: {'yes' if hello else 'NO'}")
-    if not hello:
-        sys.exit("the RP never saw the ST's hello, so [F]irmware is refused")
-    return svars, set_lines, boot_trace
+    machine, tos = variables(elf)[:2]
+    print(f"  after boot: machine 0x{machine:08x}, TOS 0x{tos:08x}")
+    if not tos:
+        sys.exit("the ST did not publish its TOS at this boot: it did not run the cartridge's start")
+    return {0: machine, 1: tos}
 
 
 def main():
@@ -261,49 +304,73 @@ def main():
                          "(after a run): start the tests at once")
     ap.add_argument("--mste", choices=sorted(MSTE_SETTINGS),
                     help="on a Mega STE, the speed and cache for the run (with the build)")
+    ap.add_argument("--no-mark", action="store_true",
+                    help="on a 68030, without TOS's \"cache inhibit\" mark of the cartridge, "
+                         "the data cache off (T7)")
+    ap.add_argument("--no-guard", action="store_true",
+                    help="the senders without their 68030 protection, the control for --no-mark")
+    ap.add_argument("--debug", action="store_true", help="test the debug firmware instead")
     ap.add_argument("--label", default="run")
     ap.add_argument("--connect-race", action="store_true",
                     help="reboot the ST and the RP together, so the ST's boot "
                          "commands land during the RP's Wi-Fi connect")
     args = ap.parse_args()
+    if args.no_guard and not args.no_mark:
+        ap.error("--no-guard is the control for --no-mark: give both")
+    if args.no_mark and args.oversize:
+        ap.error("--oversize sends its frame outside the senders, without their protection: "
+                 "it proves nothing with --no-mark")
+    if args.no_guard and args.long:
+        ap.error("--long would keep the control retrying for half an hour: leave it out")
 
+    kind = "debug" if args.connect_race or args.debug else "release"
     if not args.no_build:
-        build(args.oversize, args.long, MSTE_SETTINGS.get(args.mste, -1))
-    elf = elf_path()
+        build(args.oversize, args.long, MSTE_SETTINGS.get(args.mste, -1), args.no_mark,
+              args.no_guard, kind)
+    elf = elf_path(kind)
 
     if not args.no_flash:
         print("flash")
-        cur = LogCursor()
-        rc, out = run(os.path.join(DEV, "flash.sh"), "debug", "--src",
+        rc, out = run(os.path.join(DEV, "flash.sh"), kind, "--src",
                       os.path.join(TREE, "rp", "src"))
         if rc != 0:
             sys.exit("flash failed:\n" + out[-2000:])
-        if not cur.wait(r"Start the app loop", 200):
-            sys.exit("the RP did not reach its main loop")
+        if not wait_rp_menu(elf, 200):
+            sys.exit("the RP did not reach its setup menu")
     sent = sentinel_addr(elf)
-    svars, set_lines, boot_trace = {}, [], ""
+    svars = {}
     if args.no_reboot:
         print("the ST is in the setup menu with this cartridge code already: no reboot")
     else:
-        svars, set_lines, boot_trace = reboot_st(elf, sent)
+        svars = reboot_st(elf, sent)
 
     if args.connect_race:
         return connect_race(elf, sent, args.label)
 
 
     print("run the test ([F]irmware)")
-    cur = LogCursor()
+    clear_variables(elf, FIRST_RESULT)
     t0 = time.time()
-    run(sys.executable, os.path.join(DEV, "swd.py"), "key", "f")
-    run(sys.executable, os.path.join(DEV, "swd.py"), "key", "\n")
+    write_sentinel(sent, CMD_START)
     time.sleep(1.0)
     write_sentinel(sent, CMD_NOP)      # so the ST's closing reboot lands in the menu
-    done = cur.wait(r"Command ID: 32639\.", 240)
+    lost = []
+    if args.no_guard:
+        print("  the control: the ST will seem stuck for some minutes, and is meant to. Do not "
+              "flash or reset\n  anything before this ends: it runs from the cartridge")
+        wait_report(elf, 0x7F11, 60)              # the last one with the mark
+        for _ in range(3):
+            time.sleep(3)
+            try:
+                lost.append(lost_headers(elf))
+            except swd.SwdError as e:             # one good read of the three is enough
+                print(f"  the capture ring was not read: {e}")
+        done = wait_st_menu(elf, 420)             # it gives up each command, then reboots
+    else:
+        done = wait_report(elf, 0x7F7F, 240)
     elapsed = time.time() - t0
-    text = cur.new()
-    rep = parse_reports(text)
+    rep = parse_reports(variables(elf))           # a restart of the RP would have lost them
     back = wait_st_menu(elf, 60) if done else False
-    faults = re.findall(r"PANIC|HardFault|\*\*\* PANIC", text)
     rc, running = run(sys.executable, os.path.join(DEV, "swd.py"), "running", elf,
                       "--timeout", "5")
 
@@ -312,11 +379,8 @@ def main():
         return v[i] if len(v) > i else default
 
     result = {"label": args.label, "done": done, "svars_after_boot": {str(k): v for k, v in svars.items() if k < 3},
-              "set_during_boot": set_lines, "seconds": round(elapsed, 1),
-              "st_back_in_menu": back, "rp_running": rc == 0, "faults": faults,
-              "boot_commands": sorted(set(int(x) for x in
-                                          re.findall(r"Command ID: (\d+)\.", boot_trace))),
-              "reports": {hex(k): v for k, v in sorted(rep.items()) if k >= 0x7F00}}
+              "seconds": round(elapsed, 1), "st_back_in_menu": back, "rp_running": rc == 0,
+              "reports": {hex(k): v for k, v in sorted(rep.items())}}
     checks = []
 
     def check(name, ok, detail):
@@ -341,33 +405,49 @@ def main():
                 check(f"the run's Mega STE setting is --mste {args.mste}",
                       run_reg is not None and run_reg & 3 == want,
                       mste_setting(run_reg) if run_reg is not None else "no report")
-    for cid, name in ((0x7F02, "send_sync"), (0x7F04, "send_write_sync")):
-        d0, sr = val(cid, 0), val(cid, 1, 0)
-        z = sr >> 2 & 1
-        check(f"T1 {name} returns d0 = 0 with Z set", d0 is not None and (d0 & 0xFFFF) == 0 and z,
-              f"d0={d0 & 0xFFFF:#06x} Z={z}" if d0 is not None else "no report")
-    # What each send keeps (CLAUDE.md): send_sync d1-d6, send_write_sync d1-d5 and a4.
-    for i, (name, kept) in enumerate((("send_sync", 0x03F), ("send_write_sync", 0x81F))):
-        mask = val(0x7F07, i)
-        check(f"T2 {name} keeps {regs(kept)}", mask is not None and not mask & kept,
-              f"changes {regs(mask)}" if mask is not None else "no report")
-    tests = [(3, 0x7F09, "small (4 B)", 100), (4, 0x7F0B, "big (1 KB)", 10)]
-    if args.long:
-        tests.append((6, 0x7F1F, "long burst (1 KB)", 3000))
-    for t, cid, name, want in tests:
-        ticks, fails, n = (val(cid, i) for i in range(3))
-        check(f"T{t} {want} {name} commands, none failed",
-              n == want and fails == 0,
-              f"{n} sent, {fails} failed, {ticks * 5} ms, {ticks * 5 / max(n, 1):.1f} ms each"
-              if n is not None else "no report")
-    if args.oversize:
-        v = val(0x7F0E, 0)
-        check("T5 a command after an oversize frame is answered", v == 0,
-              "answered" if v == 0 else "NOT answered" if v is not None else "no report")
+    if args.no_mark:
+        before = val(0x7F11, 0)
+        check("T7 a 68030 had the cartridge marked \"cache inhibit\"", before and before & 0x40,
+              f"descriptor 0x{before:08x} at 0x{val(0x7F11, 1, 0):x}" if before else "no mark found")
+        if args.no_guard:
+            later = sorted(hex(c) for c in rep if c not in (0x7F10, 0x7F00, 0x7F11))
+            check("T7 the control: no command arrives without the mark and the guard", not later,
+                  f"arrived: {later or 'none'}")
+            check("T7 the control: the ST went on sending, each header without its bit 0",
+                  any(command == CMD_SET_SHARED_VAR and n >= 3 for command, n in lost),
+                  ", ".join(f"{n} headers $ABCC after command {command and hex(command)}"
+                            for command, n in lost))
+        else:
+            after = val(0x7F12, 0)
+            check("T7 the mark stayed cleared to the end", after and not after & 0x40,
+                  f"descriptor 0x{after:08x}" if after is not None else "no report")
+    if not args.no_guard:
+        for cid, name in ((0x7F02, "send_sync"), (0x7F04, "send_write_sync")):
+            d0, sr = val(cid, 0), val(cid, 1, 0)
+            z = sr >> 2 & 1
+            check(f"T1 {name} returns d0 = 0 with Z set", d0 is not None and (d0 & 0xFFFF) == 0 and z,
+                  f"d0={d0 & 0xFFFF:#06x} Z={z}" if d0 is not None else "no report")
+        # What each send keeps (CLAUDE.md): send_sync d1-d6, send_write_sync d1-d5 and a4.
+        for i, (name, kept) in enumerate((("send_sync", 0x03F), ("send_write_sync", 0x81F))):
+            mask = val(0x7F07, i)
+            check(f"T2 {name} keeps {regs(kept)}", mask is not None and not mask & kept,
+                  f"changes {regs(mask)}" if mask is not None else "no report")
+        tests = [(3, 0x7F09, "small (4 B)", 100), (4, 0x7F0B, "big (1 KB)", 10)]
+        if args.long:
+            tests.append((6, 0x7F1F, "long burst (1 KB)", 3000))
+        for t, cid, name, want in tests:
+            ticks, fails, n = (val(cid, i) for i in range(3))
+            check(f"T{t} {want} {name} commands, none failed",
+                  n == want and fails == 0,
+                  f"{n} sent, {fails} failed, {ticks * 5} ms, {ticks * 5 / max(n, 1):.1f} ms each"
+                  if n is not None else "no report")
+        if args.oversize:
+            v = val(0x7F0E, 0)
+            check("T5 a command after an oversize frame is answered", v == 0,
+                  "answered" if v == 0 else "NOT answered" if v is not None else "no report")
     check("the tests finished and the ST is back in the setup menu", done and back,
           f"finished {done}, back {back}")
-    check("the RP kept running, with no fault", rc == 0 and not faults,
-          f"running {rc == 0}, faults {faults or 'none'}")
+    check("the RP kept running", rc == 0, f"running {rc == 0}")
     failed = [c for c in checks if not c["ok"]]
     print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed")
     result["checks"] = checks

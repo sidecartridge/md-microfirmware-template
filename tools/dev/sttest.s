@@ -1,16 +1,17 @@
 ; ST-side tests of the ST to RP command path, run by tools/dev/st_harness.py.
 ;
 ; Assembled in place of userfw.s, in a temporary copy of the tree, and started
-; from the setup menu with [F]irmware. Every result goes to the RP as a command
-; in the $7Fxx range, which the setup terminal logs on the debug console
-; ("Command ID: <decimal>" followed by "Payload D3/D4/D5"). Ends by rebooting
-; the ST, which comes back to the setup menu once the sentinel is NOP again.
+; as [F]irmware is. Every result goes into the shared variables, which a release
+; build has too and the probe can read. Ends by rebooting the ST, which comes
+; back to the setup menu once the sentinel is NOP again.
 ;
 ; Runs from cartridge ROM at $FA0800, so everything is PC-relative.
 ; Set by the harness, in front of this file: STTEST_OVERSIZE 1 also sends an
 ; oversize frame (T5), STTEST_LONG 1 also runs the long burst (T6), and on a
 ; Mega STE STTEST_MSTE sets the speed and cache for the run (bit 1 16 MHz,
-; bit 0 the cache; -1 leaves them as they are).
+; bit 0 the cache; -1 leaves them as they are). On a 68030 STTEST_NOMARK 1 clears
+; TOS's "cache inhibit" mark of the cartridge for the run (T7), and SENDER_GUARD 0
+; sends without the senders' protection, as a control: nothing may arrive then.
 
     include inc/sidecart_layout.s
     include inc/sidecart_macros.s
@@ -24,10 +25,15 @@ SMALL_N                 equ 100         ; commands in the small-command burst
 BIG_N                   equ 10          ; 1 KB commands in the big-command burst
 LONG_N                  equ 3000        ; 1 KB commands in the long burst (T6)
 
-; d3, d4, d5 -> the RP's console, as command \1
+; Result \1 with its values d3, d4 and d5 -> four shared variables, from the one
+; that REPORTS in st_harness.py gives it: \2 is its place there.
 REPORT      macro
-            send_sync \1, 12
+            move.w #\1, d0
+            moveq #FIRST_RESULT_VARIABLE+4*\2, d1
+            bsr report
             endm
+
+FIRST_RESULT_VARIABLE   equ 2   ; 0 and 1 are the machine and the TOS
 
     section text
 
@@ -59,14 +65,36 @@ sttest:
 .handover_taken:
     clr.w -(sp)                         ; the run's setting, kept by megaste_cache_off
     megaste_cache_off (sp)
-    REPORT $7F10
-    bsr find_mch                        ; d3 = _MCH cookie, 0 when there is none
+    REPORT $7F10, 0
+    move.l #'_MCH', d1
+    bsr find_cookie
     move.l _sysbase.w, a0
     moveq #0, d4
     move.w 2(a0), d4                    ; TOS version
     moveq #0, d5
     move.w _longframe.w, d5
-    REPORT $7F00
+    REPORT $7F00, 1
+
+    ifne STTEST_NOMARK
+; T7: the cartridge without its "cache inhibit" mark, and the data cache off. Never
+; with it on: the mark covers the hardware registers too, and a Falcon hung. TOS
+; builds its table again at the reset that ends the run.
+    bsr page_mark
+    move.l a0, d4
+    moveq #0, d5
+    REPORT $7F11, 2                        ; the descriptor before, and its address
+    bsr page_mark
+    move.l a0, d0
+    beq.s .no_mark
+    dc.w $4e7a, $0002                   ; movec cacr, d0
+    and.l #$FFFFCEFF, d0                ; the data cache off
+    or.w #$0800, d0                     ; and emptied
+    dc.w $4e7b, $0002                   ; movec d0, cacr
+    and.l #$FFFFFFBF, d3
+    move.l d3, (a0)
+    dc.w $f000, $2400                   ; pflusha
+.no_mark:
+    endif
 
 ; T1: the flags each sender returns with, straight after the call
     move.w #$7F01, d0
@@ -77,7 +105,7 @@ sttest:
     moveq #0, d4
     move.w d6, d4
     moveq #0, d5
-    REPORT $7F02
+    REPORT $7F02, 3
 
     move.w #$7F03, d0
     moveq #0, d3
@@ -91,7 +119,7 @@ sttest:
     moveq #0, d4
     move.w d6, d4
     moveq #0, d5
-    REPORT $7F04
+    REPORT $7F04, 4
 
 ; T2: which of d1-d7/a0-a4 each send macro changes (bit 0 = d1 ... bit 6 = d7,
 ; bit 7 = a0 ... bit 11 = a4)
@@ -113,7 +141,7 @@ sttest:
     move.l d3, d4                       ; send_write_sync's mask
     move.l (sp)+, d3
     moveq #0, d5
-    REPORT $7F07
+    REPORT $7F07, 5
 
 ; T3: SMALL_N commands with a 4-byte payload, timed in 5 ms ticks
     move.l _hz_200.w, d2
@@ -130,7 +158,7 @@ sttest:
     move.l _hz_200.w, d3
     sub.l d2, d3
     move.l #SMALL_N, d5
-    REPORT $7F09
+    REPORT $7F09, 6
 
 ; T4: BIG_N commands with a 1 KB payload, timed in 5 ms ticks
     lea sttest(pc), a4
@@ -148,7 +176,7 @@ sttest:
     move.l _hz_200.w, d3
     sub.l d2, d3
     move.l #BIG_N, d5
-    REPORT $7F0B
+    REPORT $7F0B, 7
 
     ifne STTEST_LONG
 ; T6: a long burst of 1 KB commands (about 7 s), for a forced stall on the RP
@@ -168,7 +196,7 @@ sttest:
     move.l _hz_200.w, d3
     sub.l d2, d3
     move.l #LONG_N, d5
-    REPORT $7F1F
+    REPORT $7F1F, 8
     endif
 
     ifne STTEST_OVERSIZE
@@ -191,15 +219,22 @@ sttest:
     move.l d0, d3                       ; 0: answered
     moveq #0, d4
     moveq #0, d5
-    REPORT $7F0E
+    REPORT $7F0E, 9
     endif
 
-; Done. Give the RP time to log, then reboot the ST as main.s does.
+    ifne STTEST_NOMARK
+    bsr page_mark                       ; still clear after every test
+    move.l a0, d4
+    moveq #0, d5
+    REPORT $7F12, 10
+    endif
+
+; Done. Give the harness time to look, then reboot the ST as main.s does.
     move.l #$600D, d3
     moveq #0, d4
     move.b (sp), d4                     ; the run's Mega STE setting
     moveq #0, d5
-    REPORT $7F7F
+    REPORT $7F7F, 11
     megaste_cache_back (sp)
     addq.l #2, sp
     move.l _hz_200.w, d0
@@ -213,23 +248,75 @@ sttest:
     move.l $4.w, a0
     jmp (a0)
 
-; d3 = the _MCH cookie's value, or 0
-find_mch:
+; The result's number goes last: when it is there, so are its values. Keeps d1-d6.
+report:
+    movem.l d1-d6, -(sp)
+    moveq #0, d6
+    move.w d0, d6
+    move.l d4, d2
+    move.l d3, d4
+    move.l d1, d3
+    addq.l #1, d3
+    send_sync CMD_SET_SHARED_VAR, 8
+    addq.l #1, d3
+    move.l d2, d4
+    send_sync CMD_SET_SHARED_VAR, 8
+    addq.l #1, d3
+    move.l d5, d4
+    send_sync CMD_SET_SHARED_VAR, 8
+    move.l d1, d3
+    move.l d6, d4
+    send_sync CMD_SET_SHARED_VAR, 8
+    movem.l (sp)+, d1-d6
+    rts
+
+; d3 = the value of the cookie whose name is in d1, or 0. Changes d0 and a0.
+find_cookie:
     moveq #0, d3
     move.l _p_cookies.w, d0
-    beq.s .find_mch_done
+    beq.s .find_cookie_done
     move.l d0, a0
-.find_mch_next:
+.find_cookie_next:
     move.l (a0)+, d0
-    beq.s .find_mch_done
-    cmp.l #'_MCH', d0
-    beq.s .find_mch_found
+    beq.s .find_cookie_done
+    cmp.l d1, d0
+    beq.s .find_cookie_found
     addq.w #4, a0
-    bra.s .find_mch_next
-.find_mch_found:
+    bra.s .find_cookie_next
+.find_cookie_found:
     move.l (a0), d3
-.find_mch_done:
+.find_cookie_done:
     rts
+
+    ifne STTEST_NOMARK
+; The MMU's descriptor for the cartridge in d3, and its address in a0; both 0 when
+; this is not a 68030, its MMU is off or that is no page descriptor. Bit 6 is the mark.
+page_mark:
+    move.l #'_CPU', d1
+    bsr find_cookie
+    cmp.l #30, d3
+    bne.s .page_mark_none
+    subq.l #4, sp
+    move.l sp, a0
+    dc.w $f010, $4200                   ; pmove tc, (a0)
+    move.l (sp)+, d0
+    bpl.s .page_mark_none               ; the MMU is off
+    lea $FBFF00, a1
+    suba.l a0, a0
+    dc.w $f011, $9f15                   ; ptestr #5, (a1), #7, a0
+    move.l a0, d0
+    beq.s .page_mark_none
+    move.l (a0), d3
+    moveq #3, d0
+    and.w d3, d0
+    subq.w #1, d0
+    beq.s .page_mark_done
+.page_mark_none:
+    moveq #0, d3
+    suba.l a0, a0
+.page_mark_done:
+    rts
+    endif
 
 ; d3 = bit n set when register n differs between the snapshot at 4(sp)
 ; (after) and the one at 52(sp) (before). Order: d1-d7, a0-a4.

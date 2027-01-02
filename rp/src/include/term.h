@@ -48,6 +48,9 @@
 #define TERM_BOOL_INPUT_BUFF 8
 
 #define TERM_ESC_CHAR 0x1B  // Escape character
+
+// A held key repeats after about 300 ms on the ST, and then faster.
+#define TERM_KEY_REPEAT_MS 500
 #define TERM_POS_X 0x20     // Position X
 #define TERM_POS_Y 0x20     // Position Y
 
@@ -89,6 +92,26 @@ void __not_in_flash_func(term_command_cb)(TransmissionProtocol *protocol,
 void term_init(void);
 
 /**
+ * @brief Gives every key to a handler instead of the command line.
+ *
+ * For a question that must be answered before anything else. Esc arrives as
+ * TERM_ESC_CHAR. The main loop takes the handler away when the ST resets, and
+ * draws the menu again.
+ *
+ * @param handler Called with each key, or NULL to give the keys back. The key
+ * that answered is ignored for as long as it is held down, but a handler set by
+ * another one gets its repeats: two questions in a row need different keys.
+ */
+void term_setKeyHandler(void (*handler)(char key));
+
+/**
+ * @brief Takes the key handler away, if there is one.
+ *
+ * @return true if a handler was set: its question is still on the screen.
+ */
+bool term_cancelKeyHandler(void);
+
+/**
  * @brief Prints a string to the terminal with VT52 escape sequence processing.
  *
  * This function implements a simple state machine that looks for the ESC (0x1B)
@@ -124,6 +147,13 @@ void term_setCommands(const Command *cmds, size_t count);
  * ensuring that subsequent input operations start with a clean state.
  */
 void term_clearInputBuffer(void);
+
+/**
+ * @brief While busy, keystrokes are dropped instead of running commands, as
+ * they are while a command runs: for long work outside a command whose waits
+ * call term_loop(), such as a file written to flash at boot.
+ */
+void term_setBusy(bool busy);
 
 /**
  * @brief Retrieve the current terminal input buffer.

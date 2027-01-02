@@ -39,6 +39,49 @@ static uint8_t protocolWriteIndex = 1;
 static bool protocolBufferReady = false;
 static uint32_t protocolOverwriteCount = 0;
 
+// A command can run for seconds (a file written to flash, an SD card scan),
+// and its waits call term_loop() again so the ST keeps being answered. A key
+// that arrives meanwhile is dropped instead of running inside the command:
+// a launch typed during a launch started a second flash write under the
+// first. Anything else waits for the command to end, unless a key takes its
+// place: there is one slot. Counted for SWD.
+static bool termCommandRunning = false;
+// term_setBusy() does the same for long work outside a command. Its own flag:
+// the end of a command must not clear it, nor it a command's.
+static bool termBusy = false;
+uint32_t termKeysDropped = 0;
+
+void term_setBusy(bool busy) { termBusy = busy; }
+
+static void (*termKeyHandler)(char key) = NULL;
+// The last key a handler took, and until when its repeats are ignored: held
+// down, the key that answers a question would go on into the command line.
+static char termTakenKey = 0;
+static absolute_time_t termTakenUntil;
+
+void term_setKeyHandler(void (*handler)(char key)) { termKeyHandler = handler; }
+
+bool term_cancelKeyHandler(void) {
+  bool wasSet = termKeyHandler != NULL;
+  termKeyHandler = NULL;
+  termTakenKey = 0;
+  return wasSet;
+}
+
+// Whether the key was for a handler, or repeats the one that answered it.
+static bool termTakeKey(char key) {
+  if (termKeyHandler != NULL) {
+    termKeyHandler(key);
+  } else if (termTakenKey == 0 || key != termTakenKey ||
+             time_reached(termTakenUntil)) {
+    termTakenKey = 0;
+    return false;
+  }
+  termTakenKey = key;
+  termTakenUntil = make_timeout_time_ms(TERM_KEY_REPEAT_MS);
+  return true;
+}
+
 #define TERM_NETWORK_INFO_VALUE_SIZE 64
 #define TERM_MENU_LIVE_LINE_MAX 128
 
@@ -562,6 +605,15 @@ void __not_in_flash_func(term_loop)() {
   bool protocolReady = false;
   uint32_t overwriteCountSnapshot = 0;
 
+  if (protocolBufferReady && (termCommandRunning || termBusy)) {
+    if (protocolBuffers[protocolReadIndex].command_id ==
+        APP_TERMINAL_KEYSTROKE) {
+      protocolBufferReady = false;
+      termKeysDropped++;
+      DPRINTF("Keystroke dropped: a command is running\n");
+    }
+    return;
+  }
   if (protocolBufferReady) {
     snapshot = &protocolBuffers[protocolReadIndex];
     protocolBufferReady = false;
@@ -614,8 +666,13 @@ void __not_in_flash_func(term_loop)() {
 #endif
 
     // Handle the command
+    termCommandRunning = true;
     switch (snapshot->command_id) {
       case APP_TERMINAL_START: {
+        // The ST's setup menu sends this command for Esc.
+        if (termTakeKey(TERM_ESC_CHAR)) {
+          break;
+        }
         display_termStart(DISPLAY_TILES_WIDTH, DISPLAY_TILES_HEIGHT);
         term_clearScreen();
         term_printString("Type 'help' for available commands.\n");
@@ -647,7 +704,9 @@ void __not_in_flash_func(term_loop)() {
           DPRINTF("Keystroke: %d. Shift key: %d, Scan code: %d\n", keystroke,
                   shiftKey, scanCode);
         }
-        termInputChar(keystroke);
+        if (!termTakeKey(keystroke)) {
+          termInputChar(keystroke);
+        }
         break;
       }
       default:
@@ -655,6 +714,7 @@ void __not_in_flash_func(term_loop)() {
         DPRINTF("Unknown command\n");
         break;
     }
+    termCommandRunning = false;
     // Random-token publish is owned by chandler_loop; nothing more to do here.
     (void)randomToken;
   }
@@ -1150,6 +1210,10 @@ void term_cmdSave(const char *arg) {
 
 void term_cmdErase(const char *arg) {
   settings_erase(aconfig_getContext());
+  // Erasing frees every entry, and the app goes on looking them up by name:
+  // back to the defaults in RAM, as on a device that never saved any. They
+  // reach flash with the next save, or at the next boot.
+  aconfig_init(CURRENT_APP_UUID_KEY);
   term_printString("Settings erased.\n");
 }
 

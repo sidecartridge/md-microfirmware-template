@@ -1,12 +1,15 @@
 #include "include/aconfig.h"
 
 // We don't have any variables because this is the placeholder app
-// Never remove an entry from this table, and add new ones only at the end. The
-// loader reads only as many stored entries as there are defaults, so one
-// default fewer silently drops the last setting a user saved. To retire a
-// setting, leave its entry here and stop reading it.
+// Never remove an entry from this table, and add new ones only at the end. A
+// stored setting with no entry here is not loaded, and the next save loses it.
+// A version built from v1.3.x or older reads only as many stored entries as it
+// has defaults, so a user who goes back to it loses those moved past them. To
+// retire a setting, leave its entry here and stop reading it.
+// FOLDER is this app's own folder on the SD card: give your app a name that no
+// other app uses. The build stops if an app keeps this one.
 static SettingsConfigEntry defaultEntries[] = {
-    {ACONFIG_PARAM_FOLDER, SETTINGS_TYPE_STRING, "/test"},
+    {ACONFIG_PARAM_FOLDER, SETTINGS_TYPE_STRING, "/md-microfirmware-template"},
     {ACONFIG_PARAM_MODE, SETTINGS_TYPE_INT, "255"},  // 255: Menu mode
 };
 
@@ -69,6 +72,22 @@ static int isValidUuid4(const char *uuid) {
   }
 
   return 1;
+}
+
+// Apps in development share one settings sector, so the stored folder may be
+// another app's. With the development UUID, always use this app's default. Only
+// in RAM: nothing is written unless the settings are saved.
+static void forceDevFolder(const char *currentAppId) {
+  if (strncmp(currentAppId, ACONFIG_DEV_UUID, UUID_SIZE) != 0) {
+    return;
+  }
+  for (size_t i = 0; i < sizeof(defaultEntries) / sizeof(defaultEntries[0]);
+       i++) {
+    if (strcmp(defaultEntries[i].key, ACONFIG_PARAM_FOLDER) == 0) {
+      settings_put_string(&gSettingsCtx, ACONFIG_PARAM_FOLDER,
+                          defaultEntries[i].value);
+    }
+  }
 }
 
 int aconfig_init(const char *currentAppId) {
@@ -140,6 +159,8 @@ int aconfig_init(const char *currentAppId) {
     DPRINTF("Error initializing app settings.\n");
     return ACONFIG_INIT_ERROR;
   }
+
+  forceDevFolder(currentAppId);
 
   DPRINTF("Settings app loaded.\n");
 

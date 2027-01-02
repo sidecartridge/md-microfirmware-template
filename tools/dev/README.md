@@ -1,8 +1,47 @@
 # Developer tools
 
-Host-side tools for working on this microfirmware with the hardware attached: a SidecarTridge
+Host-side tools for working on this microfirmware, in an emulated Atari (the first section) and
+with the hardware attached (the rest): a SidecarTridge
 Multi-device on an Atari ST, with a Raspberry Pi Debug Probe wired to the RP2040's SWD pins and to
 its debug UART (GPIO 0/1). Python tools use the standard library only.
+
+## In an emulated Atari: `emu_tests.py`
+
+[EmuMD](https://github.com/neilrackett/emumd), by [Neil Rackett](https://neilrackett.com/atarist),
+builds the firmware's own C code for this computer and runs it in its fork of Hatari, which boots
+the real cartridge image. Run these tests after a change, before you flash the device. No
+hardware is needed.
+
+Once, to get EmuMD (the firmware's build leaves it out) and build its Hatari:
+
+```bash
+git submodule update --init --checkout emu/emumd
+make -C emu/emumd hatari            # or EMUMD_HATARI=<a Hatari that loads .mdfw files>
+export TOS_DIR=<your TOS images>    # named as in MACHINES, in emu.py
+```
+
+Then:
+
+```bash
+python3 tools/dev/emu_tests.py build
+python3 tools/dev/emu_tests.py run                          # every test on every machine
+python3 tools/dev/emu_tests.py run --machine ste --test menu
+```
+
+The cartridge image comes from `rp/src/include/target_firmware.h`: after a change in
+`target/atarist`, build that first. Look at the pictures listed as LOOK at the end: GEM and the
+user firmware are for a person to judge. The results are in `logs/emu/`. Every test on every
+machine takes long: `--machine` and `--test` pick some.
+
+`--machine falcon-mmu --machine tt-mmu --test guard` checks the senders' 68030 protection, which
+needs the MMU emulated. The emulator never loses the bit that a real Falcon can: `st_harness.py
+--no-mark` tests that.
+
+- `emu.py` is the part any app shares: the machines, the build and the checks.
+- `emu_tests.py` is this app's tests. Replace them with your own.
+
+It cannot replace the device: EmuMD has no PIO, DMA, XIP stream or RP2040 memory map, and times
+nothing. The bus, the capture ring, Wi-Fi and a release's sign-off need the hardware.
 
 ## Firmware support these tools rely on
 
@@ -156,8 +195,8 @@ probe until it ends: to look at the device during a press, put the reads in that
 `key`, `app` and `inject` need a `debug` build. They write a small mailbox in RAM
 (`rp/src/include/devhooks.h`, found by its `devhooksMailbox` symbol) and wait for the main loop to
 acknowledge it. `key` and `inject` queue a protocol command as if the ST had sent it, through
-`chandler_injectProtocol()`, so the firmware handles it through its normal path: the same
-callbacks, the same answer. The setup terminal is line-based, so a menu command is its key and
+`chandler_injectProtocol()`, so the firmware handles it through its normal path, the same
+callbacks, but it gets no answer: the ST did not ask. The setup terminal is line-based, so a menu command is its key and
 then Enter (`swd.py key h`, then `swd.py key $'\n'`). `app NAME` runs the app command defined as
 `DEVHOOKS_APP_<NAME>` in `rp/src/include/emul.h`, handled by `emul_devhooksApp()`:
 
@@ -233,9 +272,9 @@ python3 tools/dev/download_harness.py                        # real downloads, c
   `postmortem`. `--build` also builds both types and checks their flags and symbols, `--flash`
   flashes the debug build first, and `--reset` restarts the RP at the end.
 - `st_harness.py` tests the command path from the ST's side. It copies the tree to
-  `builds/sttree`, puts `sttest.s` in place of `userfw.s`, builds and flashes that debug firmware,
-  resets the ST through the sentinel so it runs the new cartridge code, and starts the tests with
-  `[F]irmware`. The ST reports each result as a `$7Fxx` command, which the setup terminal logs:
+  `builds/sttree`, puts `sttest.s` in place of `userfw.s`, builds and flashes that release firmware,
+  resets the ST through the sentinel so it runs the new cartridge code, and starts the tests as
+  `[F]irmware` does. The ST leaves each result in the shared variables, which the probe reads:
   - T0: the return address into TOS the cartridge hands over, the machine and TOS, and on a
     Mega STE its speed and cache at the handover, which must be the user's setting.
   - T1: `d0 = 0` with Z set after each sender.
@@ -243,6 +282,12 @@ python3 tools/dev/download_harness.py                        # real downloads, c
   - T3 and T4: 100 small commands and 10 of 1 KB, none failed.
   - T5 (`--oversize`): an oversize frame, then a command that must still be answered.
   - T6 (`--long`): a burst of 3,000 commands of 1 KB, about 7 s.
+  - T7 (`--no-mark`): on a Falcon, the run without TOS's "cache inhibit" mark of the cartridge
+    and with the data cache off, which loses bit 0 of every address unless the senders protect
+    themselves. Never run it with the data cache on: a Falcon hung. Only a real Falcon loses the
+    bit. `--no-guard` with it is the control: no command may arrive, the capture ring must show
+    headers as `$ABCC`, and the ST must come back to the menu by itself. That takes some minutes,
+    in which it seems stuck: don't flash or reset, as it runs from the cartridge.
 
   On a Mega STE `--mste 8|16|16c` sets the speed and cache for the run, as a user would (the
   test program turns the cache off around its sends, as any user firmware must, and puts the
@@ -251,8 +296,8 @@ python3 tools/dev/download_harness.py                        # real downloads, c
 
   `--connect-race` instead resets the ST and the RP together, and times the ST's boot commands
   against the RP's Wi-Fi connect. `--no-build --no-flash --no-reboot` runs the tests again at once
-  on an ST still in the setup menu from a run: with `download_harness.py --url ... --no-wait` just
-  before, the command path is tested while a download runs. The test firmware stays on the RP, so flash the real one
+  on an ST still in the setup menu from a run: with `--debug` in both runs and `download_harness.py
+  --url ... --no-wait` just before, the command path is tested while a download runs. The test firmware stays on the RP, so flash the real one
   afterwards. The working tree is never touched.
 - `download_harness.py` downloads the files Booster downloads, on the device, and checks each by
   MD5. The expected hashes are read at run time: F1 is `upgrade.bin` against `upgrade.md5`, F2 a

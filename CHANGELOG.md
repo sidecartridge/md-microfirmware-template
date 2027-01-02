@@ -1,5 +1,156 @@
 # Changelog
 
+## v1.4.0 (unreleased)
+
+### Before you update an app built from v1.3.x
+
+- **Sending a command from user mode now crashes, on every machine**, a
+  plain ST included: the senders read a system variable to know the
+  processor, a bus error in user mode. Code that runs from `main.s` or
+  `userfw.s` is in supervisor mode and needs nothing. A module that sends
+  from user mode puts `SENDER_GUARD equ 0` before
+  `include "inc/sidecart_functions.s"`, and does without the 68030
+  protection below.
+- **Every module that includes `inc/sidecart_functions.s` grows by about
+  140 bytes.** `SENDER_GUARD equ 0` gives back 110 of them. New global
+  names in that file, which an app's own code can no longer use:
+  `cartridge_guard`, `guard_done`, `empty_data_cache`, `cpu_type`,
+  `clear_caches`, `_sysbase` unless it is defined before the include, and
+  `find_cookie` in `main.s`.
+- **`main.s` has about 110 bytes left** of its 2 KB (it had about 440),
+  and the assembly now stops when it goes past them. If you added code
+  there, `DRAW_TT_HIGH equ 0` gives back about 120: the menu is then
+  unreadable on a TT's large mono monitor.
+- **Your own dispatch to the user firmware goes in `leave_to_userfw`**,
+  after `bsr leave_terminal`, and no longer in `rom_function`; the same
+  for the way to GEM, `leave_to_gem` and not `boot_gem`. Without
+  `leave_terminal` the user firmware starts in the menu's resolution, with
+  its `_conterm`, and a TT's speaker stays off.
+- **The setup menu's loop in `main.s` keeps a4, a5, a6 and d7's high
+  word** from its start until `leave_terminal`. Code you added there must
+  keep them too.
+- **SELECT held down while switching on must go straight to Booster**, in
+  every app: it is the way out of one that hangs or cannot read its
+  settings. The first lines of `main()` do it, with
+  `select_heldAtStart()`. If you keep your own `main.c`, add them, before
+  anything else. Don't call `select_configure()` there: `emul_start()`
+  calls it later, and the SDK panics on the second call.
+- **A terminal command no longer gets the keys typed while it runs**, so
+  one that waits for a key through `term_loop()` waits for ever.
+- **Your app needs a folder name of its own.** The build stops if the
+  default `FOLDER` in `aconfig.c` is still `/test` or the template's. A
+  folder already stored by an installed app does not change, but a new
+  name does not move the files of the old one.
+- **With the development UUID, `FOLDER` is always the app's own default.**
+  If you keep your own `aconfig.c`, copy `forceDevFolder()` and its call
+  (see Fixed).
+- **The user firmware starts with `_conterm` as TOS had it**, and not with
+  the menu's bit 3 set. If it reads the shift keys with `Bconin`, it must
+  set that bit itself.
+- **`make tag` needs `RELEASE_ACONFIG_VERSION` in the `Makefile`** to be
+  your app's settings version, if that is not 1. Commit it: the release
+  workflow checks it too.
+
+### Changed
+
+- **`make tag` checks the settings version first.** It runs the new
+  `make check-release`, which stops with an error unless
+  `ACONFIG_VERSION_NUMBER` in `rp/src/include/aconfig.h` equals
+  `RELEASE_ACONFIG_VERSION` in the `Makefile` (1), so a value used only
+  while developing never reaches a release. It reads the last commit, and
+  the release workflow runs it too. An app that raises the
+  version, to start its stored settings again from the defaults, raises
+  both.
+- `CLAUDE.md` says where the release UUID lives: the `APP_UUID` secret
+  of the GitHub repository, used by CI on pull requests and on the tag,
+  with the development UUID as the fallback and for local builds.
+- **The setup menu shows on a TT and a Falcon**, in colour and mono, and
+  on an ST in medium resolution. It switches to ST low where it must, and
+  puts the resolution back before GEM or the user firmware starts. On a TT
+  the internal speaker is off while the menu is shown. The code is shared
+  with the Booster and based on Neil Rackett's work. Tested on a
+  real Falcon and on an emulated TT.
+- **Commands arrive from a Falcon that caches the cartridge.** TOS 4.04
+  marks the cartridge "cache inhibit" for the 68030. With that mark
+  cleared, bit 0 of every address is lost and no command arrives. Each
+  send now makes the cartridge uncached for itself, on a 68030 only, and
+  the setup menu empties the data cache before it looks for the RP's
+  orders. The cure comes from md-devops. On a real Falcon with the mark
+  cleared and the data cache off, every command arrives with it and none
+  without it. It is not proven with the mark cleared and the data cache
+  on: that test hung the Falcon in md-devops, and whether the sender or
+  TOS hung is not known. A 68040 or a 68060 is not covered.
+- **The firmware runs in an emulated Atari**, with EmuMD by Neil Rackett
+  and its fork of Hatari. `tools/dev/emu_tests.py` builds it and tests the
+  setup menu, the settings and both ways out of the menu on an ST, an STE,
+  a Mega STE, a TT and a Falcon. EmuMD is the submodule `emu/emumd`, which
+  the firmware's build does not fetch. `tools/dev/README.md` has the setup.
+  An app that uses it keeps the credit in `README.md`.
+- **SELECT held down while switching on goes straight to Booster**, before
+  the clock, the settings or anything else. With the button up it takes
+  about 50 microseconds, by the code. Tested on a Falcon.
+- **GitHub's builds stop if the code could change Booster's global
+  settings**, which an app only reads (`tools/check_global_settings.py`).
+  The factory reset is the one exception.
+- **`[X]` asks before it leaves for Booster**, in a window over the menu:
+  `Y` leaves, `N` or `Esc` goes back to the menu, and no other key does
+  anything. An app can ask its own questions the same way:
+  `display_termQuestion()` draws the window and `term_setKeyHandler()`
+  gives the keys to the app until they are answered. `cmdBooster` in
+  `rp/src/emul.c` is the example.
+- CI installs `stcmd` from the atarist-toolkit-docker v1.5.0 installer
+  (it was v1.2.1). The image it runs does not change.
+- **An HTTPS build accepts certificates signed with SHA-384**, as P-384
+  CAs sign them; before, the handshake with such a server failed. It also
+  offers the SHA-384 cipher suites now, AES-256 first. HTTP builds do not
+  change. Not tested on a Pico W yet.
+- `.clang-tidy` lets `module_camelBack` function names through, and two
+  checks that do not suit this C code are off.
+
+### Fixed
+
+- **The template's folder on the SD card is `/md-microfirmware-template`**,
+  and not `/test`, which the apps made from it copied and so shared. It is
+  created by the first download, and no longer at every start.
+- **An app in development no longer uses another app's folder on the SD
+  card.** They all share the development UUID and so the stored settings,
+  and one could fill the folder another had saved. With that UUID the
+  stored `FOLDER` is now ignored and the app's default is used, so a
+  `FOLDER` you save lasts until the next restart. With the app's own UUID
+  nothing changes.
+- **A key typed while a command runs is dropped** instead of running a
+  second command inside the first. `term_setBusy()` does the same for
+  long work outside a command.
+- **`erase` leaves the default settings in RAM.** It used to leave none,
+  and a download after it read its folder through NULL. A download
+  without a `FOLDER` setting is refused.
+- **Global settings**: the defaults table is passed with its own size (the
+  load read past its end), and stored entries are read up to the area's
+  slots, in any order, not just as many as there are defaults.
+- **A stored settings key is read within its 30 bytes.** The erased flash
+  after the last entry has no terminator, and the check read past it.
+- **Leaving the setup menu puts `_conterm` back.** The menu sets its bit 3,
+  the shift keys' state with every key, and GEM and the user firmware
+  started with it still set.
+- **An ST with TOS 1.04 or older no longer crashes at a reset over an old
+  cookie jar.** Those versions have no jar and keep its pointer through a
+  reset, so the cartridge could follow one an earlier program left, or take
+  the ST for a Mega STE. `detect_hw` and `megaste_take` now look for the jar
+  on TOS 1.06 or newer only. User firmware that includes
+  `sidecart_functions.s` gets this when it is rebuilt.
+- `MAX_PROTOCOL_PAYLOAD_SIZE` is in parentheses: the payload buffer was
+  4,160 bytes instead of 2,112.
+- The ROM3 capture ring has its own section at the start of RAM, so its
+  16 KB alignment no longer leaves a gap before `.bss`.
+- Commands injected by the probe get no answer and are counted apart
+  (`chandlerInjected`, shown by `swd.py counters`).
+- `main.s` copies its code to RAM in whole longs, rounded up, so its last
+  word is never left behind.
+- `reset_device()` prints its wait once.
+- `tools/dev/stackdepth.py` gives one answer for one build. It could
+  report less stack than the build needs: measure again any figure a
+  decision rests on.
+
 ## v1.3.0 (2026-09-29) - release
 
 A reliability release. The command path between the ST and the RP now

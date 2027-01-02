@@ -19,6 +19,7 @@
 #include "devdownload.h"  // Debug-only test download, driven over SWD
 #include "devhooks.h"     // Debug-only SWD mailbox; include in this file only
 #include "display.h"
+#include "display_term.h"
 #include "ff.h"
 #include "gconfig.h"
 #include "memfunc.h"
@@ -265,13 +266,33 @@ void cmdFirmware(const char *arg) {
   SEND_COMMAND_TO_DISPLAY(DISPLAY_COMMAND_START);
 }
 
-void cmdBooster(const char *arg) {
-  menuScreenActive = false;
+static void leaveForBooster(void) {
+  term_clearScreen();
   term_printString("Launching Booster app...\n");
   term_printString("The computer will boot shortly...\n\n");
   term_printString("If it doesn't boot, power it on and off.\n");
   resetDeviceAtBoot = false;  // Jump to the booster app
   keepActive = false;         // Exit the active loop
+}
+
+// The answer to cmdBooster's question. Return is not a yes: the one that ends
+// "x" repeats when it is held down, and would answer by itself.
+static void leaveAnswer(char key) {
+  if (key == 'y' || key == 'Y') {
+    term_setKeyHandler(NULL);
+    leaveForBooster();
+  } else if (key == 'n' || key == 'N' || key == TERM_ESC_CHAR) {
+    term_setKeyHandler(NULL);
+    menu();
+    display_refresh();
+  }
+}
+
+// Ask before leaving, in a window that takes every key until it is answered.
+void cmdBooster(const char *arg) {
+  menuScreenActive = false;  // The menu's refresh would draw over the window
+  term_setKeyHandler(leaveAnswer);
+  display_termQuestion("Leave for Booster?", "Y: yes.  N or Esc: no.");
 }
 
 void cmdSettings(const char *arg) {
@@ -510,23 +531,15 @@ void emul_start() {
   // full hard disk files, configuration files, and other data.
   // The SD card is initialized here. If the SD card is not present, the
   // app continues and reports SD status in the terminal menu.
-  // Each app or microfirmware must have a folder in the SD card where the
-  // files are stored. The folder name is defined in the configuration.
-  // If there is no folder in the micro SD card, the app will create it.
+  // Each app keeps its files in a folder of its own, the FOLDER setting, whose
+  // default is in aconfig.c. This one has no files until it downloads one, so
+  // it only mounts the card here, and download.c creates the folder. An app
+  // that always needs its folder passes its name instead of "/".
 
   // Static, not on the stack: FatFs keeps a pointer to it while the card is
   // mounted, and it would take a quarter of core 0's stack.
   static FATFS fsys;
-  SettingsConfigEntry *folder =
-      settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_FOLDER);
-  char *folderName = "/test";  // MODIFY THIS TO YOUR FOLDER NAME
-  if (folder == NULL) {
-    DPRINTF("FOLDER not found in the configuration. Using default value\n");
-  } else {
-    DPRINTF("FOLDER: %s\n", folder->value);
-    folderName = folder->value;
-  }
-  int sdcardErr = sdcard_initFilesystem(&fsys, folderName);
+  int sdcardErr = sdcard_initFilesystem(&fsys, "/");
   if (sdcardErr != SDCARD_INIT_OK) {
     DPRINTF("SD card unavailable (error %i). Continuing without SD.\n",
             sdcardErr);
@@ -624,10 +637,10 @@ void emul_start() {
     // every pass: the ST spins on its answer, so the loop never waits.
     chandler_loop();
     if (chandler_consumeStBoot()) {
-      // A new ST session: nothing typed before the reset carries over, and
-      // the ST gets a freshly drawn menu.
+      // A new ST session: nothing typed before the reset carries over, an open
+      // question included, and the ST gets a freshly drawn menu.
       term_clearInputBuffer();
-      if (menuScreenActive) {
+      if (term_cancelKeyHandler() || menuScreenActive) {
         menu();
         display_refresh();
       }

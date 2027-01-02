@@ -21,6 +21,9 @@
 
 #define SELECT_LONG_RESET 10000  // 10 seconds
 
+#define SELECT_START_SETTLE_US 50  // For the pull-down, before the first read
+#define SELECT_START_READS 10      // 1 ms apart, only if that one says pressed
+
 // Define a callback typdef for the reset function
 typedef void (*reset_callback_t)();
 
@@ -69,5 +72,33 @@ void select_setResetCallback(reset_callback_t reset);
  * @param resetLong Callback function for a long press reset action.
  */
 void select_setLongResetCallback(reset_callback_t resetLong);
+
+/**
+ * @brief Tells whether SELECT is held down while the device starts.
+ *
+ * For the first line of main(). It only reads the pin, and needs nothing set up
+ * before it. It takes about 50 us when the button is up: a longer wait would
+ * delay the cartridge, and an ST looks for it only once, soon after power-on.
+ *
+ * Not select_configure(): emul_start() calls that one, and the SDK panics when
+ * its interrupt handler is added twice. Here and not in select.c, which the
+ * emulator replaces.
+ */
+static inline bool select_heldAtStart(void) {
+  gpio_init(SELECT_GPIO);
+  gpio_set_dir(SELECT_GPIO, GPIO_IN);
+  gpio_pull_down(SELECT_GPIO);
+  busy_wait_us_32(SELECT_START_SETTLE_US);
+  if (!gpio_get(SELECT_GPIO)) {
+    return false;
+  }
+  for (int i = 0; i < SELECT_START_READS; i++) {
+    busy_wait_us_32(1000);
+    if (!gpio_get(SELECT_GPIO)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 #endif  // SELECT_H
