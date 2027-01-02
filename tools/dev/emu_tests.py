@@ -55,6 +55,7 @@ CMD_BOOT_GEM, CMD_TERMINAL, CMD_START = 2, 3, 4
 WIDTH, HEIGHT = 320, 200
 SYSBASE = 0x4F2   # TOS: its header's address; the version is the word at 2
 COOKIES = 0x5A0   # the cookie jar's address; TOS has one from 1.06 up
+OWN_FOLDER = b"/md-microfirmware-template\0"  # aconfig.c's default
 OLD = 0x12345     # an odd address, as an earlier program could leave
 SHIFTER = 0xFF8260       # an ST's resolution
 MEGASTE_SPEED = 0xFF8E21  # bit 0 the cache, bit 1 16 MHz
@@ -271,6 +272,18 @@ def test_menu(emulator, report, machine, boot):
     check_menu(emulator, report, machine, "cold-reset", boot)
     report.add(b"/emutest\0" in settings_in_flash(emulator), "a saved setting is in flash")
 
+    # Apps in development share the UUID and the settings: to this firmware that
+    # is another app's folder, and it must use its own.
+    card = os.path.join(emulator.work, "sd")
+    report.add(not os.listdir(card), "it creates no folder on the card, its own or the other's",
+               " ".join(os.listdir(card)))
+    typed(emulator, report, "save", "own-folder")
+    emulator.send("hatari-shortcut coldreset")
+    time.sleep(2)
+    check_menu(emulator, report, machine, "own-folder-reset", boot)
+    area = settings_in_flash(emulator)
+    report.add(b"/emutest\0" not in area and OWN_FOLDER in area, "and saves its own")
+
     # erase must leave the defaults behind it: a save right after it stored
     # nothing when it left none.
     typed(emulator, report, "erase", "erase")
@@ -279,7 +292,7 @@ def test_menu(emulator, report, machine, boot):
     time.sleep(2)
     check_menu(emulator, report, machine, "after-erase", boot)
     area = settings_in_flash(emulator)
-    report.add(b"/emutest\0" not in area and b"/test\0" in area,
+    report.add(b"/emutest\0" not in area and OWN_FOLDER in area,
                "after erase and save, flash holds the defaults")
 
     # Letters typed before a reset must be gone after it: the same menu again.

@@ -261,6 +261,8 @@ For an assistant that does not read this file automatically, the same guide publ
 - **Never modify** `pico-sdk/`, `pico-extras/`, or `fatfs-sdk/` — they are git submodules pinned to specific upstream revisions, and the build re-pins them on every run. To change FatFs configuration, edit `rp/src/ff/ffconf.h` (project-owned override); the include path is set up so this file wins over the submodule's default.
 - **Never remove the credit to Neil Rackett for EmuMD**, in `README.md` and at the head of `tools/dev/emu.py`. Every repository that uses EmuMD carries it, apps made from this template included.
 - **An app only reads Booster's global settings (`gconfig_getContext()`) and never changes them.** The one exception is the factory reset, `reset_deviceAndEraseFlash()`. An app writes only its own settings, with `aconfig_getContext()`. `tools/check_global_settings.py` stops GitHub's builds on anything else.
+- **Each app keeps its files in a folder of its own on the SD card, never another app's or a shared `/test`.** An app made from this template changes the default `FOLDER` in `aconfig.c` before its first build: CMake stops if the repository's `origin` has another name and the folder is still the template's or `/test`.
+- **With the development UUID, `FOLDER` is always the app's own default**, whatever is stored (`forceDevFolder()` in `aconfig.c`): apps in development share one settings sector. With a final UUID the stored folder is used. Every app made from this template keeps this.
 - Don't touch `main.c` for feature work — start in `emul.c`.
 - Match the existing C style (clang-format config in `.clang-format`, clang-tidy in `.clang-tidy`). VS Code runs both. The command-line build runs neither, so a clean build is not a clang-tidy pass.
 

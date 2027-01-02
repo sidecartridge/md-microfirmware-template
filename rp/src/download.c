@@ -10,6 +10,8 @@
 
 #include <strings.h>
 
+#include "sdcard.h"
+
 // Download
 static FIL file;
 static download_status_t downloadStatus = DOWNLOAD_STATUS_IDLE;
@@ -403,6 +405,7 @@ static download_err_t issue(const char *url) {
   char filename[DOWNLOAD_BUFFLINE_SIZE] = {0};
   getTmpFilenamePath(filename);
   DPRINTF("Downloading to file: %s\n", filename);
+  sdcard_ensureFolder(downloadFolder());
   FRESULT res;
 
   // Close any previously open handle

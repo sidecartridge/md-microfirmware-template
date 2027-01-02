@@ -531,23 +531,15 @@ void emul_start() {
   // full hard disk files, configuration files, and other data.
   // The SD card is initialized here. If the SD card is not present, the
   // app continues and reports SD status in the terminal menu.
-  // Each app or microfirmware must have a folder in the SD card where the
-  // files are stored. The folder name is defined in the configuration.
-  // If there is no folder in the micro SD card, the app will create it.
+  // Each app keeps its files in a folder of its own, the FOLDER setting, whose
+  // default is in aconfig.c. This one has no files until it downloads one, so
+  // it only mounts the card here, and download.c creates the folder. An app
+  // that always needs its folder passes its name instead of "/".
 
   // Static, not on the stack: FatFs keeps a pointer to it while the card is
   // mounted, and it would take a quarter of core 0's stack.
   static FATFS fsys;
-  SettingsConfigEntry *folder =
-      settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_FOLDER);
-  char *folderName = "/test";  // MODIFY THIS TO YOUR FOLDER NAME
-  if (folder == NULL) {
-    DPRINTF("FOLDER not found in the configuration. Using default value\n");
-  } else {
-    DPRINTF("FOLDER: %s\n", folder->value);
-    folderName = folder->value;
-  }
-  int sdcardErr = sdcard_initFilesystem(&fsys, folderName);
+  int sdcardErr = sdcard_initFilesystem(&fsys, "/");
   if (sdcardErr != SDCARD_INIT_OK) {
     DPRINTF("SD card unavailable (error %i). Continuing without SD.\n",
             sdcardErr);

@@ -324,10 +324,14 @@ In the template app there is only an example of the settings:
 
 ```c
 static SettingsConfigEntry defaultEntries[] = {
-    {ACONFIG_PARAM_FOLDER, SETTINGS_TYPE_STRING, "/test"},
+    {ACONFIG_PARAM_FOLDER, SETTINGS_TYPE_STRING, "/md-microfirmware-template"},
     {ACONFIG_PARAM_MODE, SETTINGS_TYPE_INT, "255"},  // 255: Menu mode
 };
 ```
+
+**`FOLDER` is the app's own folder on the micro SD card. Before the first build of a new app, change it to a name that no other app uses.** The build stops in a repository with another name that still has the template's folder, or `/test`.
+
+With the development UUID (`44444444-4444-4444-8444-444444444444`), `aconfig_init` always uses the default `FOLDER` of this array and ignores the stored one: all the apps in development share that UUID and its settings, so the stored folder may be another app's. With the app's own UUID, the stored folder is used.
 
 The local settings has to be initialized in the `main.c` file of the app once we have already verified that the app uuid key of the app exists and it is correct. The `CURRENT_APP_UUID_KEY` is the uuid of the app that is being executed.
 
@@ -629,7 +633,7 @@ Let's look at an example of how to use the `sdcard.c` module to read a file from
 FATFS fsys;
 SettingsConfigEntry *folder =
     settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_FOLDER);
-char *folderName = "/test";  // MODIFY THIS TO YOUR FOLDER NAME
+char *folderName = "/my-app";  // THE SAME NAME AS IN aconfig.c
 if (folder == NULL) {
   DPRINTF("FOLDER not found in the configuration. Using default value\n");
 } else {
@@ -1089,6 +1093,8 @@ To build a debug version of the app, run the following command:
 ```sh
 ./build.sh pico_w debug <YOUR UUID4 HERE>
 ```
+
+All applications need a folder of their own on the micro SD card: set the default `FOLDER` in `rp/src/aconfig.c` before the first build, which stops without it.
 
 All applications need a unique UUID4. You can generate one using the `uuidgen` command in Linux or macOS, or by using an online UUID generator. If you are developing a new app, you can use the UUID4 for development `44444444-4444-4444-8444-444444444444`.
 

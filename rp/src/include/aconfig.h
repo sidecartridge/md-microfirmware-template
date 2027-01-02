@@ -16,6 +16,9 @@
 #define ACONFIG_PARAM_FOLDER "FOLDER"
 #define ACONFIG_PARAM_MODE "MODE"
 
+// The UUID of every app in development. They all share one settings sector.
+#define ACONFIG_DEV_UUID "44444444-4444-4444-8444-444444444444"
+
 #define ACONFIG_SUCCESS 0
 #define ACONFIG_INIT_ERROR -1
 #define ACONFIG_MISMATCHED_APP -2

@@ -37,6 +37,13 @@
   calls it later, and the SDK panics on the second call.
 - **A terminal command no longer gets the keys typed while it runs**, so
   one that waits for a key through `term_loop()` waits for ever.
+- **Your app needs a folder name of its own.** The build stops if the
+  default `FOLDER` in `aconfig.c` is still `/test` or the template's. A
+  folder already stored by an installed app does not change, but a new
+  name does not move the files of the old one.
+- **With the development UUID, `FOLDER` is always the app's own default.**
+  If you keep your own `aconfig.c`, copy `forceDevFolder()` and its call
+  (see Fixed).
 - **The user firmware starts with `_conterm` as TOS had it**, and not with
   the menu's bit 3 set. If it reads the shift keys with `Bconin`, it must
   set that bit itself.
@@ -102,6 +109,15 @@
 
 ### Fixed
 
+- **The template's folder on the SD card is `/md-microfirmware-template`**,
+  and not `/test`, which the apps made from it copied and so shared. It is
+  created by the first download, and no longer at every start.
+- **An app in development no longer uses another app's folder on the SD
+  card.** They all share the development UUID and so the stored settings,
+  and one could fill the folder another had saved. With that UUID the
+  stored `FOLDER` is now ignored and the app's default is used, so a
+  `FOLDER` you save lasts until the next restart. With the app's own UUID
+  nothing changes.
 - **A key typed while a command runs is dropped** instead of running a
   second command inside the first. `term_setBusy()` does the same for
   long work outside a command.
