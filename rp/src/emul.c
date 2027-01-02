@@ -19,6 +19,7 @@
 #include "devdownload.h"  // Debug-only test download, driven over SWD
 #include "devhooks.h"     // Debug-only SWD mailbox; include in this file only
 #include "display.h"
+#include "display_term.h"
 #include "ff.h"
 #include "gconfig.h"
 #include "memfunc.h"
@@ -83,6 +84,7 @@ static const size_t numCommands = sizeof(commands) / sizeof(commands[0]);
 // Keep active loop or exit
 static bool keepActive = true;
 static bool menuScreenActive = false;
+static bool leaveAsked = false;  // cmdBooster's question is on the screen
 static absolute_time_t menuRefreshTime;
 
 // Polling tick used as the network poll callback so command handling stays
@@ -265,13 +267,36 @@ void cmdFirmware(const char *arg) {
   SEND_COMMAND_TO_DISPLAY(DISPLAY_COMMAND_START);
 }
 
-void cmdBooster(const char *arg) {
-  menuScreenActive = false;
+static void leaveForBooster(void) {
+  term_clearScreen();
   term_printString("Launching Booster app...\n");
   term_printString("The computer will boot shortly...\n\n");
   term_printString("If it doesn't boot, power it on and off.\n");
   resetDeviceAtBoot = false;  // Jump to the booster app
   keepActive = false;         // Exit the active loop
+}
+
+// The answer to cmdBooster's question. Return is not a yes: the one that ends
+// "x" repeats when it is held down, and would answer by itself.
+static void leaveAnswer(char key) {
+  if (key == 'y' || key == 'Y') {
+    leaveAsked = false;
+    term_setKeyHandler(NULL);
+    leaveForBooster();
+  } else if (key == 'n' || key == 'N' || key == TERM_ESC_CHAR) {
+    leaveAsked = false;
+    term_setKeyHandler(NULL);
+    menu();
+    display_refresh();
+  }
+}
+
+// Ask before leaving, in a window that takes every key until it is answered.
+void cmdBooster(const char *arg) {
+  menuScreenActive = false;  // The menu's refresh would draw over the window
+  leaveAsked = true;
+  term_setKeyHandler(leaveAnswer);
+  display_termQuestion("Leave for Booster?", "Y: yes.  N or Esc: no.");
 }
 
 void cmdSettings(const char *arg) {
@@ -624,10 +649,13 @@ void emul_start() {
     // every pass: the ST spins on its answer, so the loop never waits.
     chandler_loop();
     if (chandler_consumeStBoot()) {
-      // A new ST session: nothing typed before the reset carries over, and
-      // the ST gets a freshly drawn menu.
+      // A new ST session: nothing typed before the reset carries over, an open
+      // question included, and the ST gets a freshly drawn menu.
       term_clearInputBuffer();
-      if (menuScreenActive) {
+      bool redraw = menuScreenActive || leaveAsked;
+      leaveAsked = false;
+      term_setKeyHandler(NULL);
+      if (redraw) {
         menu();
         display_refresh();
       }

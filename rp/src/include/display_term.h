@@ -85,4 +85,15 @@ void display_termRefresh();
  * 'u8g2_font_amstrad_cpc_extended_8f' for the terminal display.
  */
 void display_termClear();
+/**
+ * @brief Draws a question over the terminal: two centered lines in a box.
+ *
+ * The terminal does not know about the box. To remove it, clear the screen and
+ * print again.
+ *
+ * @param question The question, at most 28 characters.
+ * @param keys The keys that answer it, at most 28 characters.
+ */
+void display_termQuestion(const char *question, const char *keys);
+
 #endif  // DISPLAY_TERM_H

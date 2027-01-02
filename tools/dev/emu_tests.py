@@ -354,18 +354,44 @@ def test_st_medium(emulator, report, machine, boot):
 
 
 def test_reset(emulator, report, machine, boot):
-    """[X] resets the ST. EmuMD stops the firmware there, as it has no Booster,
-    so this ends at the ST's reset: the TT's speaker must be back by then."""
+    """[X] asks before it leaves for Booster, and resets the ST on a yes. EmuMD
+    stops the firmware there, as it has no Booster, so this ends at the ST's
+    reset: the TT's speaker must be back by then."""
     check_menu(emulator, report, machine, "menu", boot)
     start = state_at_start(emulator, machine)
     emulator.send("hatari-shortcut coldreset")
     time.sleep(2)
     check_menu(emulator, report, machine, "again", boot)
     before, _ = start(20)
+
+    def typed(keys):
+        """The framebuffer after the keys: scancodes, or text."""
+        if isinstance(keys, str):
+            emulator.type(keys)
+        else:
+            emulator.send("hatari-event keypress 0x%02x" % keys)
+        time.sleep(1.5)
+        return emulator.peek(FRAMEBUFFER, 8000)
+    menu = typed("")
+    asked = typed("x\n")
+    place, _ = framebuffer_shown(emulator, "asked", 20)
+    report.add(asked != menu and place is not None, "'x': the question is on the screen")
+    report.look.append(os.path.join(emulator.work, "asked.png"))
+    report.add(typed("\n") == asked and typed("\ne\n") == asked
+               and emulator.long(SENTINEL) == 0, "Return and other keys do not answer it")
+    for name, keys in (("Esc", 0x01), ("n", "n")):
+        report.add(typed(keys) == menu and emulator.long(SENTINEL) == 0,
+                   "%s: the menu is back" % name)
+        report.add(typed("x\n") == asked, "'x': it asks again")
+    emulator.send("hatari-shortcut warmreset")
+    time.sleep(2)
+    check_menu(emulator, report, machine, "reset-while-asked", boot)
+    report.add(typed("s\n") != asked and typed("x\n") != menu,
+               "a reset closes the question, and the keys work")
     after = state_when(emulator, machine, emulator.long(4), "reset")
-    emulator.type("x\n")
+    emulator.type("y")
     report.add(after(60)[0]["the speaker's bit"] == before["the speaker's bit"],
-               "'x': the ST resets, with the speaker's bit as it was")
+               "'y': the ST resets, with the speaker's bit as it was")
 
 
 def test_megaste_cache(emulator, report, machine, boot):

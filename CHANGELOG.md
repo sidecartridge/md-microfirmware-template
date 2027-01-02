@@ -74,6 +74,12 @@
   a Mega STE, a TT and a Falcon. EmuMD is the submodule `emu/emumd`, which
   the firmware's build does not fetch. `tools/dev/README.md` has the setup.
   An app that uses it keeps the credit in `README.md`.
+- **`[X]` asks before it leaves for Booster**, in a window over the menu:
+  `Y` leaves, `N` or `Esc` goes back to the menu, and no other key does
+  anything. An app can ask its own questions the same way:
+  `display_termQuestion()` draws the window and `term_setKeyHandler()`
+  gives the keys to the app until they are answered. `cmdBooster` in
+  `rp/src/emul.c` is the example.
 - CI installs `stcmd` from the atarist-toolkit-docker v1.5.0 installer
   (it was v1.2.1). The image it runs does not change.
 - **An HTTPS build accepts certificates signed with SHA-384**, as P-384

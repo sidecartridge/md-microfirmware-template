@@ -68,3 +68,33 @@ void display_termClear() {
   u8g2_ClearBuffer(display_getU8g2Ref());
   u8g2_SetFont(display_getU8g2Ref(), u8g2_font_amstrad_cpc_extended_8f);
 }
+
+void display_termQuestion(const char *question, const char *keys) {
+  // Whole characters, so that it cuts none of the text around it in half.
+  enum {
+    BOX_X = 5 * DISPLAY_TERM_CHAR_WIDTH,
+    BOX_Y = 7 * DISPLAY_TERM_CHAR_HEIGHT,
+    BOX_WIDTH = 30 * DISPLAY_TERM_CHAR_WIDTH,
+    BOX_HEIGHT = 6 * DISPLAY_TERM_CHAR_HEIGHT,
+    QUESTION_BASELINE = BOX_Y + 20,
+    KEYS_BASELINE = BOX_Y + 36
+  };
+  u8g2_t *u8g2 = display_getU8g2Ref();
+  u8g2_SetDrawColor(u8g2, 0);
+  u8g2_DrawBox(u8g2, BOX_X, BOX_Y, BOX_WIDTH, BOX_HEIGHT);
+  u8g2_SetDrawColor(u8g2, 1);
+  // A dotted frame
+  for (int x = BOX_X; x < BOX_X + BOX_WIDTH; x += 2) {
+    u8g2_DrawPixel(u8g2, x, BOX_Y);
+    u8g2_DrawPixel(u8g2, x, BOX_Y + BOX_HEIGHT - 1);
+  }
+  for (int y = BOX_Y; y < BOX_Y + BOX_HEIGHT; y += 2) {
+    u8g2_DrawPixel(u8g2, BOX_X, y);
+    u8g2_DrawPixel(u8g2, BOX_X + BOX_WIDTH - 1, y);
+  }
+  u8g2_DrawStr(u8g2, BOX_X + (BOX_WIDTH - u8g2_GetStrWidth(u8g2, question)) / 2,
+               QUESTION_BASELINE, question);
+  u8g2_DrawStr(u8g2, BOX_X + (BOX_WIDTH - u8g2_GetStrWidth(u8g2, keys)) / 2,
+               KEYS_BASELINE, keys);
+  display_refresh();
+}

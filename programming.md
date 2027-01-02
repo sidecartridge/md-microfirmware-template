@@ -393,6 +393,8 @@ This module is responsible for implementing a simple terminal interface to displ
 
 This modelo implements the commands that listen for remote keystrokes and convert them into ASCII characters that combined form the terminal commands. In this version the terminal commands are very simple and only implement the basic functionality to manage the local settings, exit the app or launch the Booster app.
 
+A command that must ask first draws its question with `display_termQuestion()` and takes the keys with `term_setKeyHandler()` until it is answered. `cmdBooster` in `emul.c` does it before it leaves for Booster.
+
 ##### download.c
 
 As the name suggests, this module is responsible for downloading any kind of file from a remote HTTP server and saving it to the micro SD card, through `tmp.download` in the app folder. It uses lwIP's HTTP client (`httpc/`). `https://` needs a build with HTTPS (`APP_DOWNLOAD_HTTPS=1 ./build.sh ...`); the default build refuses it with `DOWNLOAD_HTTPSNOTBUILT_ERROR`. The server's certificate is not verified.
@@ -493,7 +495,7 @@ The global settings has to be initialized in the `main.c` file right after chang
   }
 ```
 
-Then, access the global settings using the `gconfig_getContext()` function to get the context of the settings and use it to read and write the settings, as usual.
+Then, access the global settings using the `gconfig_getContext()` function to get the context of the settings and use it to read them.
 
 ```c
   SettingsConfigEntry *appsFolder =
@@ -503,7 +505,7 @@ Then, access the global settings using the `gconfig_getContext()` function to ge
   }
 ```
 
-Writing to the global settings is not allowed from the microfirmware apps. Use the Booster app to modify the global settings. 
+An app never writes, saves or erases the global settings: they belong to the Booster app. It writes only its own, with `aconfig_getContext()`.
 
 ##### network.c
 

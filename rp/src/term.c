@@ -53,6 +53,10 @@ uint32_t termKeysDropped = 0;
 
 void term_setBusy(bool busy) { termBusy = busy; }
 
+static void (*termKeyHandler)(char key) = NULL;
+
+void term_setKeyHandler(void (*handler)(char key)) { termKeyHandler = handler; }
+
 #define TERM_NETWORK_INFO_VALUE_SIZE 64
 #define TERM_MENU_LIVE_LINE_MAX 128
 
@@ -640,6 +644,11 @@ void __not_in_flash_func(term_loop)() {
     termCommandRunning = true;
     switch (snapshot->command_id) {
       case APP_TERMINAL_START: {
+        // The ST's setup menu sends this command for Esc.
+        if (termKeyHandler != NULL) {
+          termKeyHandler(TERM_ESC_CHAR);
+          break;
+        }
         display_termStart(DISPLAY_TILES_WIDTH, DISPLAY_TILES_HEIGHT);
         term_clearScreen();
         term_printString("Type 'help' for available commands.\n");
@@ -671,7 +680,11 @@ void __not_in_flash_func(term_loop)() {
           DPRINTF("Keystroke: %d. Shift key: %d, Scan code: %d\n", keystroke,
                   shiftKey, scanCode);
         }
-        termInputChar(keystroke);
+        if (termKeyHandler != NULL) {
+          termKeyHandler(keystroke);
+        } else {
+          termInputChar(keystroke);
+        }
         break;
       }
       default:

@@ -89,6 +89,16 @@ void __not_in_flash_func(term_command_cb)(TransmissionProtocol *protocol,
 void term_init(void);
 
 /**
+ * @brief Gives every key to a handler instead of the command line.
+ *
+ * For a question that must be answered before anything else. Esc arrives as
+ * TERM_ESC_CHAR.
+ *
+ * @param handler Called with each key, or NULL to give the keys back.
+ */
+void term_setKeyHandler(void (*handler)(char key));
+
+/**
  * @brief Prints a string to the terminal with VT52 escape sequence processing.
  *
  * This function implements a simple state machine that looks for the ESC (0x1B)
